@@ -358,11 +358,11 @@ Then start Easy-Books again.
 
 Refresh the login page (or restart Easy-Books) to see Trial ended.
 
-**Licensed activation** (unlock, still does not delete the folder or `~/.easy-books`): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID** (trial-ended screen / Settings → Advanced → Install license) and the owner email. Staff choose the term when minting (**lifetime**, **3 months**, **1 year**, or **2 years**). Duration is inside the token — the client PC does not set it. On the **client PC** paste it there, or run:
+**Licensed activation** (unlock, still does not delete the folder or `~/.easy-books`): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID**, the owner email, and one client category (**Basic / Pro / Enterprise**). If the token has a term, that duration is inside the token — the client PC does not set it. On the **client PC** select the matching category and paste the token (trial-ended screen or Settings → Advanced → Install license), or run:
 
-- **Windows:** `docs\Activate_License.bat`
+- **Windows:** `docs\Activate_License.bat` (prompts for token, then 1/2/3)
 - **macOS / Linux:** `bash docs/Activate_License.sh`
-- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.activate_license --token EB1.…`
+- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.activate_license --token EB1.… --plan basic`
 
 Settings → Advanced → Install license shows **Perpetual** or the expiry date. After `expires_at` the copy locks again (books are not deleted); paste a new token to renew.
 
@@ -494,7 +494,7 @@ uv run alembic upgrade head
 | `UPLOAD_ROOT` | Root dir for avatars and attachments | `uploads` |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Create an admin user on first boot | — |
 | `SEED_COMPANY_NAME` | Default company name for the seeded tenant | `My Company` |
-| `STRIPE_SECRET_KEY` | Stripe secret for SaaS Checkout + invoice payment links. When unset, billing upgrades apply **offline** (plan written locally) and payment-link creation returns 400 | — |
+| `STRIPE_SECRET_KEY` | Stripe secret for SaaS Checkout + invoice payment links. When unset, **SaaS** billing upgrades apply **offline** (plan written locally) and payment-link creation returns 400. Standalone (`EB_STANDALONE`) copies refuse Checkout — plan + add-ons come from the signed install license | — |
 | `STRIPE_PRICE_STARTER` / `STRIPE_PRICE_PRO` / `STRIPE_PRICE_ENTERPRISE` | Stripe Price IDs for live Checkout (`POST /api/billing/checkout`). Required when `STRIPE_SECRET_KEY` is set; Checkout returns an actionable 400 naming the missing env var otherwise | — |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret for `/api/stripe/webhook` | — |
 | `PLAID_CLIENT_ID` / `PLAID_SECRET` / `PLAID_ENV` | Bank feeds (Plaid). Sync upserts `StatementLine` rows when credentials + a linked bank account are present | — |
