@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron")
 const { autoUpdater } = require("electron-updater")
-const { spawn } = require("child_process")
+const { spawn, execFileSync } = require("child_process")
 const fs = require("fs")
 const path = require("path")
 const http = require("http")
@@ -58,6 +58,104 @@ function sidecarEnv(extra) {
   return env
 }
 
+function waitMs(ms) {
+  try {
+    if (Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) === "timed-out") return
+  } catch (_) {}
+  const end = Date.now() + ms
+  while (Date.now() < end) { /* spin */ }
+}
+
+function listenerPids(port) {
+  const pids = new Set()
+  try {
+    if (process.platform === "win32") {
+      const out = execFileSync("netstat", ["-ano", "-p", "tcp"], {
+        encoding: "utf8", windowsHide: true, timeout: 8000,
+      })
+      const re = new RegExp(`:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "gi")
+      let m
+      while ((m = re.exec(out))) pids.add(Number(m[1]))
+    } else {
+      const out = execFileSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], {
+        encoding: "utf8", timeout: 5000,
+      })
+      for (const line of String(out).split(/\s+/)) {
+        const n = Number(line)
+        if (n) pids.add(n)
+      }
+    }
+  } catch (_) {}
+  pids.delete(0)
+  pids.delete(process.pid)
+  return [...pids]
+}
+
+function execPathForPid(pid) {
+  try {
+    if (process.platform === "win32") {
+      const out = execFileSync("powershell.exe", [
+        "-NoProfile", "-NonInteractive", "-Command",
+        `try { (Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").ExecutablePath } catch { "" }`,
+      ], { encoding: "utf8", windowsHide: true, timeout: 8000 })
+      return String(out).trim()
+    }
+    return fs.readlinkSync(`/proc/${pid}/exe`)
+  } catch (_) {
+    return ""
+  }
+}
+
+function isOurSidecarExe(exePath) {
+  const p = String(exePath || "").toLowerCase().replace(/\//g, "\\")
+  if (!p) return false
+  if (p.includes("easybooks-backend")) return true
+  let root = ""
+  try { root = resDir().toLowerCase().replace(/\//g, "\\") } catch (_) { return false }
+  return !!root && (p.startsWith(root + "\\") || p.startsWith(root + "/"))
+}
+
+function killPid(pid) {
+  try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/pid", String(pid), "/t", "/f"], {
+        windowsHide: true, timeout: 8000, stdio: "ignore",
+      })
+    } else {
+      process.kill(pid, "SIGTERM")
+    }
+  } catch (_) {}
+}
+
+function freeStaleSidecars() {
+  // 3.1.6: leftover easybooks-backend.exe / bundled node from a crashed
+  // Electron or an overwrite-install still held 127.0.0.1:8000 and :3000
+  // (WinError 10048 / EADDRINUSE). Only kill OUR listeners.
+  for (const port of [BACKEND_PORT, FRONTEND_PORT]) {
+    for (const pid of listenerPids(port)) {
+      const exePath = execPathForPid(pid)
+      if (!isOurSidecarExe(exePath)) {
+        appendLog(`[startup] port ${port} held by pid ${pid} (${exePath || "unknown"}) - not ours\n`)
+        continue
+      }
+      appendLog(`[startup] killing stale sidecar pid=${pid} on ${port}: ${exePath}\n`)
+      killPid(pid)
+    }
+  }
+  waitMs(400)
+  for (const port of [BACKEND_PORT, FRONTEND_PORT]) {
+    for (const pid of listenerPids(port)) {
+      if (isOurSidecarExe(execPathForPid(pid))) killPid(pid)
+    }
+  }
+  waitMs(400)
+  const busy = [BACKEND_PORT, FRONTEND_PORT].filter((port) => listenerPids(port).length)
+  if (busy.length) {
+    _spawnErr = `Port ${busy.join(" and ")} already in use. Close the other Easy-Books window (Task Manager: easybooks-backend.exe) and try again.`
+    appendLog(`[startup] ${_spawnErr}\n`)
+  }
+}
+
 function startSidecars() {
   const env = sidecarEnv({
     // Cloud-folder installs set EB_DATA_DIR to the synced data folder
@@ -79,6 +177,9 @@ function startSidecars() {
   if (dest) {
     try { fs.writeFileSync(dest, `Easy-Books start ${new Date().toISOString()}\n`) } catch (_) {}
   }
+
+  freeStaleSidecars()
+  if (_spawnErr) return
 
   const backendDir = path.join(resDir(), "backend")
   const backendPath = exe(path.join(backendDir, "easybooks-backend"))
@@ -158,12 +259,19 @@ function failDetail(err) {
       output.lastIndexOf("[migrate] FATAL"),
       output.lastIndexOf("FileNotFoundError"),
       output.lastIndexOf("ModuleNotFoundError"),
+      output.lastIndexOf("EADDRINUSE"),
+      output.lastIndexOf("Errno 10048"),
+      output.lastIndexOf("address already in use"),
+      output.lastIndexOf("only one usage of each socket"),
     )
     if (crashAt >= 0) output = output.slice(crashAt)
     else if (output.length > 2500) output = output.slice(-2500)
   }
+  const errText = String(err && err.message ? err.message : err)
+  const portClash = /EADDRINUSE|10048|address already in use|only one usage of each socket/i.test(`${errText}\n${output}`)
   const parts = [
-    String(err && err.message ? err.message : err),
+    errText,
+    portClash && "Port 3000 or 8000 is already in use. Close Easy-Books in Task Manager (easybooks-backend.exe) and try again.",
     _spawnErr && `Spawn: ${_spawnErr}`,
     _backendExit !== null && `Backend exit code: ${_backendExit}`,
     _frontendExit !== null && `Frontend exit code: ${_frontendExit}`,

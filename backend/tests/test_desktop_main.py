@@ -25,6 +25,26 @@ def test_desktop_main_drains_stdout_and_stderr():
     # 3.1.4 dialog showed Alembic INFO instead of the FileNotFoundError tail.
     assert 'lastIndexOf("Traceback")' in text
     assert "FileNotFoundError" in text
+    # 3.1.6: leftover sidecars held 8000/3000 (WinError 10048 / EADDRINUSE).
+    assert "freeStaleSidecars" in text
+    assert "listenerPids" in text
+    assert "isOurSidecarExe" in text
+    assert "easybooks-backend" in text
+    assert "EADDRINUSE" in text
+    assert "Errno 10048" in text
+    assert "requestSingleInstanceLock" in text
+    assert "taskkill" in text
+    assert "killSidecars" in text
+
+
+def test_nsis_installer_kills_stale_easybooks_processes():
+    nsh = ROOT / "desktop" / "build" / "installer.nsh"
+    yml = (ROOT / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
+    text = nsh.read_text(encoding="utf-8")
+    assert "customInit" in text
+    assert "Easy-Books.exe" in text
+    assert "easybooks-backend.exe" in text
+    assert "include: installer.nsh" in yml or "include: installer.nsh" in yml.replace('"', "")
 
 
 def test_run_packaged_does_not_reload_when_frozen():
