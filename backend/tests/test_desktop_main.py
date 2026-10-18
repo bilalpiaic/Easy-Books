@@ -72,7 +72,7 @@ def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
 
 
 def test_desktop_app_icon_replaces_electron_default():
-    """Windows/mac installers use the Easy-Books EB mark, not Electron's atom."""
+    """Windows/mac installers use the Easy-Books 3d-rain-b mark, not Electron's atom."""
     png = ROOT / "desktop" / "build" / "icon.png"
     ico = ROOT / "desktop" / "build" / "icon.ico"
     yml = (ROOT / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
@@ -87,11 +87,44 @@ def test_desktop_app_icon_replaces_electron_default():
     width, height = struct.unpack(">II", raw[16:24])
     assert width >= 512 and height >= 512
     assert ico.is_file()
+    assert ico.stat().st_size > 20_000
     assert "icon: build/icon.png" in yml
     assert "build/icon.png" in yml
     assert "appIconPath" in main
     assert "icon: appIconPath()" in main
     assert "splashUrl" in main
+    # 3d-rain-b: matrix-green fill inside the EB letters (not the old gold-only EB).
+    from PIL import Image
+    im = Image.open(png).convert("RGBA")
+    greens = 0
+    px = im.load()
+    step = max(1, im.size[0] // 128)
+    for y in range(0, im.size[1], step):
+        for x in range(0, im.size[0], step):
+            r, g, b, a = px[x, y]
+            if a > 200 and g > r + 20 and g > b + 20 and g > 30:
+                greens += 1
+    assert greens > 40, f"icon.png is missing matrix-rain green pixels ({greens})"
+    assert px[0, 0][3] == 0 and px[im.size[0] - 1, 0][3] == 0
+
+
+def test_app_logo_used_on_login_and_topnav():
+    """Login family + top-left chrome render the 3d-rain-b mark, not a gold letter."""
+    frontend = ROOT / "frontend" / "src"
+    logo = (frontend / "components" / "AppLogo.tsx").read_text(encoding="utf-8")
+    assert 'src="/icons/icon-512.png"' in logo
+    surfaces = [
+        frontend / "app" / "login" / "page.tsx",
+        frontend / "app" / "signup" / "page.tsx",
+        frontend / "app" / "forgot-password" / "page.tsx",
+        frontend / "app" / "reset-password" / "page.tsx",
+        frontend / "components" / "StandaloneTrialLock.tsx",
+        frontend / "components" / "TopNav.tsx",
+    ]
+    for path in surfaces:
+        text = path.read_text(encoding="utf-8")
+        assert "AppLogo" in text, path.name
+        assert "from \"@/components/AppLogo\"" in text or "from '@/components/AppLogo'" in text
 
 
 def test_run_packaged_does_not_reload_when_frozen():

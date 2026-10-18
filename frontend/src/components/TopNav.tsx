@@ -19,6 +19,7 @@ import { PURPOSE_MODULES } from "@/lib/dashboardHome"
 import type { TopNavSection } from "@/lib/nav"
 import AlertsBell from "@/components/AlertsBell"
 import ClientSwitcher from "@/components/ClientSwitcher"
+import AppLogo from "@/components/AppLogo"
 
 const SECTION_OVERVIEW: Record<string, { href: string; label: string; icon: React.ElementType }> = {
   dashboard:     { href: "/dashboard?view=financial", label: "Financial Dashboard", icon: LayoutDashboard },
@@ -419,10 +420,8 @@ export default function TopNav() {
       <header className="h-[52px] bg-[var(--nav-bg)] flex items-center px-3 gap-1 shrink-0 z-50 relative print:hidden">
 
         {/* Logo */}
-        <Link href="/dashboard" className="flex items-center gap-2 mr-2 shrink-0">
-          <div className="w-7 h-7 bg-[var(--primary)] rounded-md flex items-center justify-center text-white text-[11px] font-black select-none">
-            EB
-          </div>
+        <Link href="/dashboard" aria-label="Easy-Books home" className="flex items-center gap-2 mr-2 shrink-0">
+          <AppLogo size={28} />
         </Link>
         <ClientSwitcher fallbackName={settings.company_name || "Easy-Books"} className="mr-2" />
 
