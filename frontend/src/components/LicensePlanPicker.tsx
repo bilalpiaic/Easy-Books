@@ -20,18 +20,21 @@ export function LicensePlanPicker({
   value,
   onChange,
   disabled,
+  hint,
 }: {
   value: string
   onChange: (id: LicensePlanId) => void
   disabled?: boolean
+  hint?: string
 }) {
   return (
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className="text-xs uppercase tracking-wide text-[var(--text-primary)]/50 mb-1">
         Client category
       </legend>
-      <p className="text-xs text-[var(--text-primary)]/60">
-        Select Basic, Pro, or Enterprise. It must match the token Easy-Books issued.
+      <p className="text-xs text-[var(--text-primary)]/70">
+        {hint ||
+          "Select Basic, Pro, or Enterprise. If the token names a category, select that one. If it does not, the category you choose is the plan this PC runs."}
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {LICENSE_PLAN_CHOICES.map((choice) => {
@@ -50,7 +53,6 @@ export function LicensePlanPicker({
                 name="license-plan"
                 className="sr-only"
                 checked={on}
-                required={!value}
                 onChange={() => onChange(choice.id)}
               />
               <div className="text-sm font-medium text-[var(--text-primary)]">{choice.label}</div>

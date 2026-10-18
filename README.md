@@ -360,7 +360,7 @@ Then start Easy-Books again.
 
 Refresh the login page (or restart Easy-Books) to see Trial ended.
 
-**Licensed activation** (unlock, still does not delete the folder or `~/.easy-books`): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID**, the owner email, and one client category (**Basic / Pro / Enterprise**). If the token has a term, that duration is inside the token — the client PC does not set it. On the **client PC** select the matching category and paste the token (trial-ended screen or Settings → Advanced → Install license), or run:
+**Licensed activation** (unlock, still does not delete the folder or `~/.easy-books`): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID** and the owner email. If the token names a client category (**Basic / Pro / Enterprise**), select that same category. A token that only carries the term (no category) still unlocks: choose the category on this PC when you activate — that choice is the plan stored here. The duration, if any, is already inside the token — the client PC does not set it. Paste the token on the trial-ended screen or Settings → Advanced → Install license, or run:
 
 - **Windows:** `docs\Activate_License.bat` (prompts for token, then 1/2/3)
 - **macOS / Linux:** `bash docs/Activate_License.sh`

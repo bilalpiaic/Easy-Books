@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next"
 import { useMessages } from "@/context/MessageContext"
 import { DI_ACTIVITIES, DI_PROVINCES, DI_SECTORS } from "@/lib/diConstants"
 import { LicensePlanPicker, licensePlanLabel, type LicensePlanId } from "@/components/LicensePlanPicker"
+import { licenseActivateBlock, licenseCategoryHint, peekLicense } from "@/lib/licenseToken"
 
 interface PaymentTerm {
   id: number
@@ -3224,6 +3225,7 @@ type LicenseStatusRow = {
 
 function StandaloneLicenseSection() {
   const { toast } = useMessages()
+  const { refresh: refreshModules } = useModules()
   const [status, setStatus] = useState<LicenseStatusRow | null>(null)
   const [hidden, setHidden] = useState(false)
   const [token, setToken] = useState("")
@@ -3242,9 +3244,16 @@ function StandaloneLicenseSection() {
     }
   }
 
+  const peeked = peekLicense(token)
+  const peekedPlan = peeked.kind === "planned" ? peeked.plan : ""
+
   useEffect(() => {
     void refresh()
   }, [])
+
+  useEffect(() => {
+    if (peekedPlan) setPlan(peekedPlan)
+  }, [peekedPlan])
 
   if (hidden || !status) return null
 
@@ -3262,7 +3271,12 @@ function StandaloneLicenseSection() {
   const activate = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = token.trim()
-    if (!trimmed || !plan || busy) return
+    const blocked = licenseActivateBlock(trimmed, plan)
+    if (blocked) {
+      setError(blocked)
+      return
+    }
+    if (busy) return
     setBusy(true)
     setError("")
     try {
@@ -3272,6 +3286,8 @@ function StandaloneLicenseSection() {
       })
       setStatus(data)
       setToken("")
+      setPlan("")
+      void refreshModules()
       toast("License activated")
     } catch (err: unknown) {
       setError(String((err as Error).message ?? err))
@@ -3326,7 +3342,12 @@ function StandaloneLicenseSection() {
         </div>
       )}
       <form onSubmit={activate} className="space-y-3">
-        <LicensePlanPicker value={plan} onChange={setPlan} disabled={busy} />
+        <LicensePlanPicker
+          value={plan}
+          onChange={setPlan}
+          disabled={busy}
+          hint={licenseCategoryHint(peeked)}
+        />
         <label className="block text-xs uppercase tracking-wide text-[var(--text-primary)]/50">
           License token
         </label>
@@ -3340,7 +3361,7 @@ function StandaloneLicenseSection() {
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button
           type="submit"
-          disabled={busy || !token.trim() || !plan}
+          disabled={busy || !token.trim()}
           className="px-4 py-2 rounded-lg text-sm font-medium bg-[var(--text-primary)] text-white hover:bg-[var(--text-primary)]/80 disabled:opacity-50"
         >
           {busy ? "Activating…" : status.licensed ? "Replace license" : "Activate license"}
