@@ -118,6 +118,9 @@ def main() -> None:
     os.environ.setdefault("EB_STANDALONE", "true")  # 15-day demo-login trial
     os.environ.setdefault("SEED_DEMO", "true")  # auto-load demo on first install; SEED_DEMO=false for clean
     os.environ.setdefault("SCHEMA_BOOTSTRAP", "alembic")  # lifespan skips create_all
+    # Frozen installs are often offline. LiteLLM still needs the bundled
+    # model_prices JSON either way; skip the GitHub fetch at import.
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 
     from local_config import data_dir as get_data_dir, sqlite_path
     _data_dir = get_data_dir()

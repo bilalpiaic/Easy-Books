@@ -182,6 +182,31 @@ def test_spec_ships_services_as_data_and_walks_local_packages():
     assert "voucher_backfill" in spec
 
 
+def test_spec_ships_litellm_model_price_json():
+    """3.1.4: frozen import of litellm crashed on a missing package JSON."""
+    spec = (BACKEND / "easybooks-backend.spec").read_text(encoding="utf-8")
+    assert "collect_data_files" in spec
+    assert "litellm" in spec
+    assert 'includes=["**/*.json"]' in spec or "includes=['**/*.json']" in spec
+
+    from PyInstaller.utils.hooks import collect_data_files
+
+    datas = collect_data_files("litellm", includes=["**/*.json"])
+    priced = [
+        (src, dest)
+        for src, dest in datas
+        if str(src).endswith("model_prices_and_context_window_backup.json")
+    ]
+    assert priced, "LiteLLM price map JSON must be collected for the frozen backend"
+    _src, dest = priced[0]
+    assert dest.replace("\\", "/") == "litellm"
+
+
+def test_run_packaged_uses_local_litellm_cost_map():
+    text = (BACKEND / "run_packaged.py").read_text(encoding="utf-8")
+    assert "LITELLM_LOCAL_MODEL_COST_MAP" in text
+
+
 def test_voucher_backfill_module_is_importable():
     import services.voucher_backfill as vb
 

@@ -9,7 +9,7 @@
 # whole `alembic/` tree (plus alembic.ini) ships as DATA, not as imports.
 import os
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 # SPECPATH is set by PyInstaller when it execs this file.
 try:
@@ -56,6 +56,17 @@ if os.path.isdir("scripts"):
 for fn in sorted(os.listdir(_spec_dir)):
     if fn.startswith("models") and fn.endswith(".py"):
         datas.append((fn, "."))
+
+# 3.1.4: `import litellm` (routers/ai_chat.py) reads
+# model_prices_and_context_window_backup.json via importlib.resources. That
+# file is package DATA, so Analysis dropped it and the frozen exe crashed
+# AFTER a successful migrate + autoseed. Include every JSON under litellm
+# (tokenizer + price map; ~5MB) — not the full 30MB proxy/guardrail tree.
+datas += collect_data_files("litellm", includes=["**/*.json"])
+try:
+    datas += copy_metadata("litellm")
+except Exception:
+    pass
 
 # ── Hidden imports ──────────────────────────────────────────────────────────
 # uvicorn (lifespan/loop/protocol plugins), sqlmodel, the JWT + crypto stacks,
