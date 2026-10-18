@@ -421,7 +421,7 @@ export default function TopNav() {
 
         {/* Logo */}
         <Link href="/dashboard" aria-label="Easy-Books home" className="flex items-center gap-2 mr-2 shrink-0">
-          <AppLogo size={28} />
+          <AppLogo size={36} />
         </Link>
         <ClientSwitcher fallbackName={settings.company_name || "Easy-Books"} className="mr-2" />
 
