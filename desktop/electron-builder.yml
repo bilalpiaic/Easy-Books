@@ -9,6 +9,12 @@ extraResources:
   - { from: resources/backend,  to: backend }
   - { from: resources/frontend, to: frontend }
   - { from: resources/node,     to: node }
+# Field tools next to Easy-Books.exe (not extraResources — those sit under
+# resources/). They call resources/backend/easybooks-backend.exe and charge
+# %APPDATA%\easy-books-desktop.
+extraFiles:
+  - { from: build/Extend_Trial.bat, to: Extend_Trial.bat }
+  - { from: build/Expire_Trial.bat, to: Expire_Trial.bat }
 win:
   target: [{ target: nsis, arch: [x64] }]
 nsis:

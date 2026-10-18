@@ -202,6 +202,37 @@ def test_spec_ships_litellm_model_price_json():
     assert dest.replace("\\", "/") == "litellm"
 
 
+def test_run_packaged_starts_trial_clock_before_autoseed():
+    text = (BACKEND / "run_packaged.py").read_text(encoding="utf-8")
+    assert "start_trial_clock" in text
+    assert text.index("start_trial_clock") < text.index("autoseed_demo()")
+    assert "dispatch_cli" in text
+    assert "--extend-trial" in text
+    assert "--expire-trial" in text
+
+
+def test_dispatch_cli_extend_trial(monkeypatch, tmp_path):
+    monkeypatch.setenv("EB_STANDALONE", "true")
+    monkeypatch.setenv("EB_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("APP_ENV", "local")
+    digest = __import__("hashlib").sha256(b"pw").hexdigest()
+    monkeypatch.setenv("EB_EXTEND_TRIAL_PASSWORD_SHA256", digest)
+    import run_packaged
+    from services import standalone_trial as st
+
+    started = __import__("datetime").datetime.now(
+        __import__("datetime").timezone.utc
+    ) - __import__("datetime").timedelta(days=20)
+    text = started.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    (tmp_path / st.STAMP_NAME).write_text(text + "\n", encoding="utf-8")
+    assert st.demo_trial_expired() is True
+    rc = run_packaged.dispatch_cli(
+        ["run_packaged.py", "--extend-trial", "--password", "pw"]
+    )
+    assert rc == 0
+    assert st.demo_trial_expired() is False
+
+
 def test_run_packaged_uses_local_litellm_cost_map():
     text = (BACKEND / "run_packaged.py").read_text(encoding="utf-8")
     assert "LITELLM_LOCAL_MODEL_COST_MAP" in text

@@ -47,6 +47,14 @@ def main() -> None:
             return
 
     print("[autoseed] first run: loading demo companies (~20-30s)…", flush=True)
+    # Demo tenants are backdated ~two fiscal years. Start the standalone trial
+    # clock first so MIN(tenant.created_at) cannot lock a brand-new install.
+    try:
+        from services.standalone_trial import start_trial_clock
+
+        start_trial_clock()
+    except Exception as exc:
+        print(f"[autoseed] trial clock skipped: {exc}", flush=True)
     from scripts.seed_demo import seed_all_demos
 
     reports = seed_all_demos()

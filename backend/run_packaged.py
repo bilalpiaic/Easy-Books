@@ -133,6 +133,23 @@ def migrate() -> None:
     command.upgrade(cfg, "head")
 
 
+def dispatch_cli(argv: list[str] | None = None) -> str | int:
+    """Field tools on the frozen exe, or ``serve`` for the normal desktop boot.
+
+    ``easybooks-backend.exe --extend-trial`` / ``--expire-trial`` skip migrate
+    and uvicorn so Extend_Trial.bat / Expire_Trial.bat next to Easy-Books.exe
+    can rewrite stamps without binding :8000.
+    """
+    args = list(sys.argv if argv is None else argv)
+    if len(args) > 1 and args[1] in ("--extend-trial", "extend-trial"):
+        from scripts.extend_trial import main as extend_main
+        return extend_main(args[2:])
+    if len(args) > 1 and args[1] in ("--expire-trial", "expire-trial"):
+        from scripts.expire_trial import main as expire_main
+        return expire_main(args[2:])
+    return "serve"
+
+
 def main() -> None:
     _configure_windows_stdio()
     os.environ.setdefault("APP_ENV", "local")
@@ -142,6 +159,11 @@ def main() -> None:
     # Frozen installs are often offline. LiteLLM still needs the bundled
     # model_prices JSON either way; skip the GitHub fetch at import.
     os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+
+    tool = dispatch_cli()
+    if tool != "serve":
+        sys.exit(int(tool))
+
     preload_tiktoken_encodings()
 
     from local_config import data_dir as get_data_dir, sqlite_path
@@ -161,6 +183,16 @@ def main() -> None:
         sys.exit(1)
 
     write_last_version(_data_dir, _version)
+
+    # Pin the 15-day clock BEFORE autoseed. Demo tenants carry created_at dates
+    # ~two fiscal years back; using those as the trial start locks a first install.
+    from services.standalone_trial import start_trial_clock, trial_days
+    started = start_trial_clock()
+    if started is not None:
+        print(
+            f"[trial] {trial_days()}-day window starts {started.date().isoformat()}",
+            flush=True,
+        )
 
     # First-run only: load the demo companies BEFORE serving. autoseed is guarded
     # (skips once any user exists) so updates never re-seed.

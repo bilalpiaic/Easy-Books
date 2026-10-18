@@ -5,3 +5,9 @@
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM Easy-Books.exe /T'
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM easybooks-backend.exe /T'
 !macroend
+
+; Start Menu entries for the field tools copied next to Easy-Books.exe.
+!macro customInstall
+  CreateShortCut "$SMPROGRAMS\Easy-Books\Extend Trial (15 days).lnk" "$INSTDIR\Extend_Trial.bat"
+  CreateShortCut "$SMPROGRAMS\Easy-Books\Expire Trial.lnk" "$INSTDIR\Expire_Trial.bat"
+!macroend

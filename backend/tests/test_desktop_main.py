@@ -45,6 +45,30 @@ def test_nsis_installer_kills_stale_easybooks_processes():
     assert "Easy-Books.exe" in text
     assert "easybooks-backend.exe" in text
     assert "include: installer.nsh" in yml or "include: installer.nsh" in yml.replace('"', "")
+    assert "extraFiles" in yml
+    assert "Extend_Trial.bat" in yml
+    assert "Expire_Trial.bat" in yml
+    assert "customInstall" in text
+    assert "Extend Trial" in text
+
+
+def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
+    """After Setup.exe the bats live next to Easy-Books.exe, not docs\\."""
+    build = ROOT / "desktop" / "build"
+    extend = (build / "Extend_Trial.bat").read_text(encoding="utf-8")
+    expire = (build / "Expire_Trial.bat").read_text(encoding="utf-8")
+    for text in (extend, expire):
+        assert r"%APPDATA%\easy-books-desktop" in text
+        assert r"resources\backend\easybooks-backend.exe" in text
+        assert 'EB_DATA_DIR=%APPDATA%\\easy-books-desktop' in text
+        assert "scripts.extend_trial" not in text
+        assert "scripts.expire_trial" not in text
+    assert "--extend-trial" in extend
+    assert "EB_EXTEND_TRIAL_PASSWORD" in extend
+    assert "AsSecureString" in extend
+    assert "--expire-trial" in expire
+    assert "--yes" in expire
+    assert "EXPIRE" in expire
 
 
 def test_run_packaged_does_not_reload_when_frozen():
@@ -54,3 +78,5 @@ def test_run_packaged_does_not_reload_when_frozen():
     assert "import services.voucher_backfill" in text
     assert "preload_tiktoken_encodings" in text
     assert "tiktoken_ext.openai_public" in text
+    assert "start_trial_clock" in text
+    assert "dispatch_cli" in text
