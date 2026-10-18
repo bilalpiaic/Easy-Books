@@ -11,7 +11,11 @@ extraResources:
   - { from: resources/node,     to: node }
 win:
   target: [{ target: nsis, arch: [x64] }]
-nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true }
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  include: installer.nsh
 mac:
   target: [{ target: dmg, arch: [x64, arm64] }]
   category: public.app-category.finance
