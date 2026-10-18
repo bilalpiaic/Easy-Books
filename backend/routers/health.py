@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["health"])
 
-VERSION = os.environ.get("APP_VERSION", "3.1.2")
+VERSION = os.environ.get("APP_VERSION", "3.1.3")
 
 
 @router.get("/api/health/live")
