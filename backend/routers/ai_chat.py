@@ -17,7 +17,24 @@ import json
 from collections import defaultdict, deque
 from datetime import date as DateType, datetime
 
-import litellm
+try:
+    import litellm
+except Exception as _litellm_import_exc:  # FileNotFoundError, ValueError (tiktoken), ...
+    # Desktop freeze must still serve bookkeeping if LiteLLM packaging misses
+    # a data file. Chat endpoints fail at request time with 503, not at boot.
+    print(
+        f"[ai_chat] LiteLLM import failed ({type(_litellm_import_exc).__name__}: "
+        f"{_litellm_import_exc}) - chat endpoints will return 503",
+        flush=True,
+    )
+
+    class _LiteLLMUnavailable:
+        async def acompletion(self, *args, **kwargs):
+            raise RuntimeError(
+                f"LiteLLM failed to load in this install: {_litellm_import_exc}"
+            )
+
+    litellm = _LiteLLMUnavailable()  # type: ignore[assignment]
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
