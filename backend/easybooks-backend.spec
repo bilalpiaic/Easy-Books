@@ -11,12 +11,51 @@ import os
 
 from PyInstaller.utils.hooks import collect_submodules
 
+# SPECPATH is set by PyInstaller when it execs this file.
+try:
+    _spec_dir = SPECPATH  # noqa: F821
+except NameError:
+    _spec_dir = os.path.dirname(os.path.abspath(__file__))
+
+
+def _walk_local_package(package: str) -> list[str]:
+    """Every submodule on disk, not only what collect_submodules can import.
+
+    Alembic version scripts ship as DATA and import app modules at runtime.
+    3.1.2 crashed on `services.voucher_backfill` because nothing in the
+    run_packaged import graph referenced it, and collect_submodules missed it.
+    """
+    found = set(collect_submodules(package))
+    root = os.path.join(_spec_dir, package.replace(".", os.sep))
+    if not os.path.isdir(root):
+        return sorted(found)
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
+        rel = os.path.relpath(dirpath, _spec_dir)
+        pkg = rel.replace(os.sep, ".")
+        if "__init__.py" in filenames:
+            found.add(pkg)
+        for fn in filenames:
+            if fn.endswith(".py") and fn != "__init__.py" and not fn.startswith("test"):
+                found.add(f"{pkg}.{fn[:-3]}")
+    return sorted(found)
+
+
 # ── Data files (read at runtime, not import-analysed) ───────────────────────
 datas = [("alembic.ini", "."), ("alembic", "alembic")]
 if os.path.isdir("templates"):          # Jinja2 invoice template for the PDF route
     datas.append(("templates", "templates"))
 if os.path.isfile("VERSION"):           # written by prepare-resources before pyinstaller runs
     datas.append(("VERSION", "."))
+# env.py does sys.path.insert(MEIPASS) then `from services...`. Keep the
+# first-party packages as files so those imports resolve even if PYZ misses one.
+if os.path.isdir("services"):
+    datas.append(("services", "services"))
+if os.path.isdir("scripts"):
+    datas.append(("scripts", "scripts"))
+for fn in sorted(os.listdir(_spec_dir)):
+    if fn.startswith("models") and fn.endswith(".py"):
+        datas.append((fn, "."))
 
 # ── Hidden imports ──────────────────────────────────────────────────────────
 # uvicorn (lifespan/loop/protocol plugins), sqlmodel, the JWT + crypto stacks,
@@ -28,22 +67,33 @@ hiddenimports = (
     + collect_submodules("passlib")
     + collect_submodules("jose")          # python-jose: jwt + backends
     + collect_submodules("alembic")       # config/command + script runtime
-    + collect_submodules("routers")
-    + collect_submodules("services")
-    + collect_submodules("scripts")       # seed_demo + autoseed_demo (first-run demo load)
+    + _walk_local_package("routers")
+    + _walk_local_package("services")
+    + _walk_local_package("scripts")       # seed_demo + autoseed_demo (first-run demo load)
     + collect_submodules("weasyprint")    # PDF engine (native libs via contrib hook)
     + [
         "models",
         "models_telecom",
+        "models_healthcare",
+        "models_weaving",
+        "models_spinning",
+        "models_textile_processing",
+        "models_weighbridge",
+        "models_pos",
+        "models_plc",
+        "models_ecommerce",
         "main",
         "run_packaged",
         "local_config",
+        "services.voucher_backfill",
+        "services.app_runtime",
         "db",
         "auth",
         "bcrypt",
         "email.mime.multipart",
         "email.mime.text",
         "anyio",
+        "multiprocessing",
     ]
 )
 

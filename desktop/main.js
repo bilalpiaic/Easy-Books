@@ -1,21 +1,63 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron")
 const { autoUpdater } = require("electron-updater")
 const { spawn } = require("child_process")
+const fs = require("fs")
 const path = require("path")
 const http = require("http")
 
 const BACKEND_PORT = 8000, FRONTEND_PORT = 3000
 let backend, frontend, win
-let _backendErr = ""
+let _logBuf = ""
+let _backendExit = null
+let _frontendExit = null
+let _spawnErr = ""
 
 const resDir = () => app.isPackaged
   ? process.resourcesPath
   : path.join(__dirname, "resources")
 const exe = (p) => process.platform === "win32" ? `${p}.exe` : p
 
+function logFile() {
+  try { return path.join(app.getPath("userData"), "sidecar.log") } catch (_) { return null }
+}
+
+function appendLog(chunk) {
+  const text = String(chunk)
+  _logBuf = (_logBuf + text).slice(-8000)
+  const dest = logFile()
+  if (!dest) return
+  try { fs.appendFileSync(dest, text) } catch (_) {}
+}
+
+function attachProcess(child, label) {
+  if (!child) return
+  const onData = (d) => appendLog(`[${label}] ${d}`)
+  if (child.stdout) child.stdout.on("data", onData)
+  if (child.stderr) child.stderr.on("data", onData)
+  child.on("error", (e) => {
+    _spawnErr = `${label}: ${e}`
+    appendLog(`[${label}] spawn error: ${e}\n`)
+  })
+}
+
+function sidecarEnv(extra) {
+  const env = { ...process.env, ...extra }
+  // A system Python install's PYTHONPATH/HOME will break the frozen backend.
+  delete env.PYTHONPATH
+  delete env.PYTHONHOME
+  delete env.PYTHONEXECUTABLE
+  delete env.VIRTUAL_ENV
+  env.PYTHONNOUSERSITE = "1"
+  env.PYTHONUNBUFFERED = "1"
+  env.PYTHONDONTWRITEBYTECODE = "1"
+  // Frozen Python on Windows defaults to cp1252; unicode in a print() kills the exe.
+  env.PYTHONIOENCODING = "utf-8"
+  env.PYTHONUTF8 = "1"
+  return env
+}
+
 function startSidecars() {
-  const env = {
-    ...process.env,
+  const env = sidecarEnv({
     // Cloud-folder installs set EB_DATA_DIR to the synced data folder
     // (OneDrive / Drive). Do not clobber an explicit env override.
     EB_DATA_DIR: process.env.EB_DATA_DIR || app.getPath("userData"),
@@ -29,31 +71,98 @@ function startSidecars() {
     // call (signup/login fail with "Failed to fetch").
     FRONTEND_ORIGIN: "http://127.0.0.1:3000,http://localhost:3000",
     PORT: String(BACKEND_PORT),
+  })
+
+  const dest = logFile()
+  if (dest) {
+    try { fs.writeFileSync(dest, `Easy-Books start ${new Date().toISOString()}\n`) } catch (_) {}
   }
-  backend = spawn(exe(path.join(resDir(), "backend", "easybooks-backend")), [], { env })
-  backend.stderr.on("data", (d) => { _backendErr = (_backendErr + String(d)).slice(-2000) })
-  frontend = spawn(
-    exe(path.join(resDir(), "node", process.platform === "win32" ? "node" : "bin/node")),
-    [path.join(resDir(), "frontend", "server.js")],
-    { env: { ...env, PORT: String(FRONTEND_PORT), HOSTNAME: "127.0.0.1" } }
-  )
+
+  const backendDir = path.join(resDir(), "backend")
+  const backendPath = exe(path.join(backendDir, "easybooks-backend"))
+  const nodePath = exe(path.join(resDir(), "node", process.platform === "win32" ? "node" : "bin/node"))
+  const frontendDir = path.join(resDir(), "frontend")
+  const frontendServer = path.join(frontendDir, "server.js")
+
+  if (!fs.existsSync(backendPath)) {
+    _spawnErr = `Backend not found: ${backendPath}`
+    appendLog(_spawnErr + "\n")
+    return
+  }
+  if (!fs.existsSync(nodePath) || !fs.existsSync(frontendServer)) {
+    _spawnErr = `Frontend runtime missing:\n  node=${nodePath}\n  server=${frontendServer}`
+    appendLog(_spawnErr + "\n")
+    return
+  }
+
+  // Drain stdout+stderr. If either pipe fills (~64KB on Windows) the child
+  // blocks forever and waitForServer reports a generic "timeout".
+  const spawnOpts = { env, windowsHide: true }
+  backend = spawn(backendPath, [], { ...spawnOpts, cwd: backendDir })
+  attachProcess(backend, "backend")
+  backend.on("exit", (code, signal) => {
+    _backendExit = code
+    appendLog(`[backend] exited code=${code} signal=${signal}\n`)
+  })
+
+  frontend = spawn(nodePath, [frontendServer], {
+    ...spawnOpts,
+    cwd: frontendDir,
+    env: sidecarEnv({
+      ...env,
+      PORT: String(FRONTEND_PORT),
+      HOSTNAME: "127.0.0.1",
+    }),
+  })
+  attachProcess(frontend, "frontend")
+  frontend.on("exit", (code, signal) => {
+    _frontendExit = code
+    appendLog(`[frontend] exited code=${code} signal=${signal}\n`)
+  })
 }
 
-function waitForServer(port, tries = 60) {
+function waitForServer(port, tries, died) {
   return new Promise((resolve, reject) => {
     const tick = () => {
-      http.get({ host: "127.0.0.1", port, timeout: 1000 }, () => resolve())
-        .on("error", () => (--tries <= 0 ? reject(new Error("timeout")) : setTimeout(tick, 500)))
+      if (typeof died === "function") {
+        const why = died()
+        if (why) return reject(new Error(why))
+      }
+      const req = http.get({ host: "127.0.0.1", port, timeout: 1000 }, (res) => {
+        res.resume()
+        resolve()
+      })
+      req.on("timeout", () => req.destroy())
+      req.on("error", () => {
+        if (--tries <= 0) {
+          reject(new Error(`timeout waiting for 127.0.0.1:${port}`))
+        } else {
+          setTimeout(tick, 500)
+        }
+      })
     }
     tick()
   })
+}
+
+function failDetail(err) {
+  const log = logFile()
+  const parts = [
+    String(err && err.message ? err.message : err),
+    _spawnErr && `Spawn: ${_spawnErr}`,
+    _backendExit !== null && `Backend exit code: ${_backendExit}`,
+    _frontendExit !== null && `Frontend exit code: ${_frontendExit}`,
+    log && `Log file: ${log}`,
+    _logBuf && `--- last output ---\n${_logBuf.trim()}`,
+  ].filter(Boolean)
+  return parts.join("\n\n").slice(0, 3500)
 }
 
 const SPLASH = "data:text/html;charset=utf-8," + encodeURIComponent(
   `<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,Segoe UI,Arial;background:#f6f3ee;color:#1a1814">
    <div style="text-align:center">
      <div style="font:600 22px/1.2 Georgia,serif">Easy-Books</div>
-     <div style="margin-top:10px;font-size:13px;color:#1a1814aa">Starting up… first-time setup may take ~30 seconds.</div>
+     <div style="margin-top:10px;font-size:13px;color:#1a1814aa">Starting up… first-time setup may take a few minutes.</div>
    </div></body>`
 )
 
@@ -65,19 +174,26 @@ async function createWindow() {
   win.once("ready-to-show", () => win.show())
   // Show a splash immediately, then wait for BOTH sidecars before loading the
   // app — never show the UI before the API is ready. The backend may run a
-  // one-time demo seed on first launch (~20-30s), so allow a generous window.
+  // one-time demo seed on first launch, so allow a generous window.
   await win.loadURL(SPLASH)
   try {
-    await waitForServer(BACKEND_PORT, 360)   // up to ~3 min, covers first-run seeding
-    await waitForServer(FRONTEND_PORT)
+    if (_spawnErr) throw new Error(_spawnErr)
+    await waitForServer(BACKEND_PORT, 1200, () => {  // up to ~10 min, covers slow first-run seed
+      if (_spawnErr) return _spawnErr
+      if (_backendExit !== null) {
+        return `backend exited before it was ready (code ${_backendExit})`
+      }
+      return null
+    })
+    await waitForServer(FRONTEND_PORT, 120, () => {
+      if (_frontendExit !== null) {
+        return `frontend exited before it was ready (code ${_frontendExit})`
+      }
+      return null
+    })
     await win.loadURL(`http://127.0.0.1:${FRONTEND_PORT}/login`)
   } catch (e) {
-    // If the backend printed a FATAL migration error, surface it (includes backup path)
-    // instead of the generic waitForServer timeout message.
-    const detail = _backendErr.includes("FATAL")
-      ? _backendErr.replace(/.*\[migrate\] FATAL: /s, "").slice(0, 800)
-      : String(e)
-    dialog.showErrorBox("Easy-Books failed to start", detail)
+    dialog.showErrorBox("Easy-Books failed to start", failDetail(e))
     app.quit()
   }
 }
@@ -147,7 +263,16 @@ if (!gotLock) { app.quit() } else {
 }
 
 function killSidecars() {
-  for (const p of [backend, frontend]) { try { p && p.kill() } catch (_) {} }
+  for (const p of [backend, frontend]) {
+    if (!p || p.killed) continue
+    try {
+      if (process.platform === "win32" && p.pid) {
+        spawn("taskkill", ["/pid", String(p.pid), "/t", "/f"], { windowsHide: true })
+      } else {
+        p.kill()
+      }
+    } catch (_) {}
+  }
 }
 app.on("window-all-closed", () => { killSidecars(); app.quit() })
 app.on("before-quit", killSidecars)

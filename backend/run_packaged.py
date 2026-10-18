@@ -10,6 +10,35 @@ import sys
 from pathlib import Path
 
 
+def _configure_windows_stdio() -> None:
+    """Windows consoles default to cp1252. A single '→' in print() crashes the
+    frozen exe (UnicodeEncodeError) before uvicorn binds — the desktop shell
+    then reports 'backend exited before it was ready (code 1)'.
+    """
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    os.environ.setdefault("PYTHONUTF8", "1")
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+            continue
+        except (AttributeError, OSError, ValueError):
+            pass
+        buf = getattr(stream, "buffer", None)
+        if buf is None:
+            continue
+        try:
+            import io
+            wrapped = io.TextIOWrapper(
+                buf, encoding="utf-8", errors="replace", line_buffering=True
+            )
+            setattr(sys, name, wrapped)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def _bundle_dir() -> Path:
     # PyInstaller sets sys._MEIPASS to the unpacked bundle; else the source dir.
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -47,7 +76,32 @@ def write_last_version(data_dir: Path, version: str) -> None:
         pass
 
 
+# First-party modules Alembic env.py / version scripts import at runtime.
+# Those files ship as DATA, so PyInstaller cannot see the imports unless we
+# mention them from this entrypoint. 3.1.2 died with:
+#   ModuleNotFoundError: No module named 'services.voucher_backfill'
+_ALEMBIC_RUNTIME_MODULES: tuple[str, ...] = (
+    "local_config",
+    "models",
+    "services.app_runtime",
+    "services.voucher_backfill",
+)
+
+
+def preload_alembic_runtime_modules() -> None:
+    """Static imports PyInstaller Analysis can follow into the frozen archive.
+
+    Keep each name as a real `import` statement (not importlib with a variable)
+    or the freeze will drop the module again.
+    """
+    import local_config as _local_config  # noqa: F401
+    import models as _models  # noqa: F401
+    import services.app_runtime as _app_runtime  # noqa: F401
+    import services.voucher_backfill as _voucher_backfill  # noqa: F401
+
+
 def migrate() -> None:
+    preload_alembic_runtime_modules()
     from alembic.config import Config
     from alembic import command
     from local_config import sqlite_path
@@ -59,6 +113,7 @@ def migrate() -> None:
 
 
 def main() -> None:
+    _configure_windows_stdio()
     os.environ.setdefault("APP_ENV", "local")
     os.environ.setdefault("EB_STANDALONE", "true")  # 15-day demo-login trial
     os.environ.setdefault("SEED_DEMO", "true")  # auto-load demo on first install; SEED_DEMO=false for clean
@@ -71,7 +126,7 @@ def main() -> None:
 
     backup_path = backup_db(_db_path, _data_dir, _version)
     if backup_path:
-        print(f"[migrate] Backed up DB → {backup_path}", flush=True)
+        print(f"[migrate] Backed up DB -> {backup_path}", flush=True)
 
     try:
         migrate()
@@ -92,8 +147,18 @@ def main() -> None:
 
     import uvicorn
     from main import app
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+    # Frozen (PyInstaller) must not spawn a reloader or extra workers — those
+    # re-exec the .exe and never bind, which looks like a startup timeout.
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=int(os.environ.get("PORT", "8000")),
+        reload=False,
+        log_config=None,
+    )
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

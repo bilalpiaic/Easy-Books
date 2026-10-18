@@ -1,9 +1,38 @@
 """Tests for run_packaged.backup_db version-aware backup logic."""
+import ast
 from pathlib import Path
 import pytest
 
 
-from run_packaged import backup_db, write_last_version
+from run_packaged import (
+    backup_db,
+    write_last_version,
+    _configure_windows_stdio,
+    _ALEMBIC_RUNTIME_MODULES,
+    preload_alembic_runtime_modules,
+)
+
+BACKEND = Path(__file__).resolve().parents[1]
+_FIRST_PARTY_TOP = {
+    "models",
+    "models_telecom",
+    "models_healthcare",
+    "models_weaving",
+    "models_spinning",
+    "models_textile_processing",
+    "models_weighbridge",
+    "models_pos",
+    "models_plc",
+    "models_ecommerce",
+    "services",
+    "scripts",
+    "routers",
+    "db",
+    "auth",
+    "local_config",
+    "main",
+    "run_packaged",
+}
 
 
 def test_backup_skipped_when_no_db(tmp_path):
@@ -68,3 +97,92 @@ def test_app_version_fallback_when_no_version_file(monkeypatch, tmp_path):
     import run_packaged
     monkeypatch.setattr(run_packaged, "_bundle_dir", lambda: tmp_path)
     assert run_packaged._app_version() == "dev"
+
+
+def test_run_packaged_print_statements_are_cp1252_safe():
+    """Windows desktop spawn uses cp1252; a '→' in print() exits the frozen exe."""
+    text = Path(__file__).resolve().parents[1].joinpath("run_packaged.py").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("print(") or stripped.startswith("print ("):
+            stripped.encode("cp1252")
+
+
+def test_configure_windows_stdio_allows_arrow_on_cp1252(monkeypatch):
+    import io
+    import sys
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True))
+    _configure_windows_stdio()
+    print("Backed up DB \u2192 x", flush=True)
+    sys.stdout.buffer.seek(0)
+    assert b"Backed up DB" in sys.stdout.buffer.getvalue()
+
+
+def _first_party_imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.append(node.module)
+        for name in names:
+            if name.split(".", 1)[0] in _FIRST_PARTY_TOP:
+                found.add(name)
+    return found
+
+
+def _static_imports_in(func) -> set[str]:
+    src = ast.parse(Path(func.__code__.co_filename).read_text(encoding="utf-8"))
+    for node in src.body:
+        if isinstance(node, ast.FunctionDef) and node.name == func.__name__:
+            names: set[str] = set()
+            for child in ast.walk(node):
+                if isinstance(child, ast.Import):
+                    names.update(alias.name for alias in child.names)
+                elif isinstance(child, ast.ImportFrom) and child.module and child.level == 0:
+                    names.add(child.module)
+            return names
+    raise AssertionError(f"function {func.__name__} not found")
+
+
+def test_alembic_runtime_imports_are_statically_preloaded():
+    """3.1.2: packaged migrate() crashed on services.voucher_backfill.
+
+    Alembic scripts are DATA; PyInstaller only bundles modules run_packaged
+    imports with a static `import` statement.
+    """
+    required: set[str] = set()
+    required |= _first_party_imports(BACKEND / "alembic" / "env.py")
+    for path in (BACKEND / "alembic" / "versions").glob("*.py"):
+        required |= _first_party_imports(path)
+
+    preloaded = set(_ALEMBIC_RUNTIME_MODULES)
+    static = _static_imports_in(preload_alembic_runtime_modules)
+    missing_from_tuple = sorted(required - preloaded)
+    missing_from_func = sorted(preloaded - static)
+    assert missing_from_tuple == [], (
+        "Alembic imports these first-party modules; add a static import in "
+        f"preload_alembic_runtime_modules() and _ALEMBIC_RUNTIME_MODULES: {missing_from_tuple}"
+    )
+    assert missing_from_func == [], (
+        f"_ALEMBIC_RUNTIME_MODULES entries missing a static import: {missing_from_func}"
+    )
+    assert "services.voucher_backfill" in preloaded
+    assert "services.voucher_backfill" in static
+
+
+def test_spec_ships_services_as_data_and_walks_local_packages():
+    spec = (BACKEND / "easybooks-backend.spec").read_text(encoding="utf-8")
+    assert '("services", "services")' in spec or "('services', 'services')" in spec
+    assert "_walk_local_package(" in spec
+    assert '_walk_local_package("services")' in spec or "_walk_local_package('services')" in spec
+    assert "voucher_backfill" in spec
+
+
+def test_voucher_backfill_module_is_importable():
+    import services.voucher_backfill as vb
+
+    assert callable(vb.backfill_vouchers)
