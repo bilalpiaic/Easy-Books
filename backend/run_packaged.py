@@ -92,8 +92,18 @@ def main() -> None:
 
     import uvicorn
     from main import app
-    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+    # Frozen (PyInstaller) must not spawn a reloader or extra workers — those
+    # re-exec the .exe and never bind, which looks like a startup timeout.
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=int(os.environ.get("PORT", "8000")),
+        reload=False,
+        log_config=None,
+    )
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

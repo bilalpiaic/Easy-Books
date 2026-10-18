@@ -35,6 +35,14 @@ hiddenimports = (
     + [
         "models",
         "models_telecom",
+        "models_healthcare",
+        "models_weaving",
+        "models_spinning",
+        "models_textile_processing",
+        "models_weighbridge",
+        "models_pos",
+        "models_plc",
+        "models_ecommerce",
         "main",
         "run_packaged",
         "local_config",
@@ -44,6 +52,7 @@ hiddenimports = (
         "email.mime.multipart",
         "email.mime.text",
         "anyio",
+        "multiprocessing",
     ]
 )
 
