@@ -205,6 +205,48 @@ def test_spec_ships_litellm_model_price_json():
 def test_run_packaged_uses_local_litellm_cost_map():
     text = (BACKEND / "run_packaged.py").read_text(encoding="utf-8")
     assert "LITELLM_LOCAL_MODEL_COST_MAP" in text
+    assert "preload_tiktoken_encodings" in text
+    assert "tiktoken_ext.openai_public" in text
+
+
+def test_spec_ships_tiktoken_ext_plugin_and_tokenizer_cache():
+    """3.1.5: frozen litellm died with Unknown encoding cl100k_base / Plugins found: []."""
+    spec = (BACKEND / "easybooks-backend.spec").read_text(encoding="utf-8")
+    assert "tiktoken_ext" in spec
+    assert "openai_public" in spec
+    assert "litellm_core_utils/tokenizers/*" in spec
+    assert "collect_all" in spec
+
+    from PyInstaller.utils.hooks import collect_all, collect_data_files
+
+    _datas, _bins, hidden = collect_all("tiktoken_ext")
+    assert "tiktoken_ext.openai_public" in hidden
+    tok = collect_data_files("litellm", includes=["litellm_core_utils/tokenizers/*"])
+    names = {src.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] for src, _dest in tok}
+    # SHA1 of the cl100k_base.tiktoken URL — LiteLLM's offline tiktoken cache.
+    assert "9b5ad71b2ce5302211f9c61530b329a4922fc6a4" in names
+
+
+def test_preload_tiktoken_encodings_registers_cl100k_base():
+    import tiktoken
+    import tiktoken.registry as registry
+    from run_packaged import preload_tiktoken_encodings
+
+    registry.ENCODING_CONSTRUCTORS = None
+    preload_tiktoken_encodings()
+    assert registry.ENCODING_CONSTRUCTORS is not None
+    assert "cl100k_base" in registry.ENCODING_CONSTRUCTORS
+    enc = tiktoken.get_encoding("cl100k_base")
+    assert enc.name == "cl100k_base"
+    assert enc.encode("hello")
+
+
+def test_ai_chat_litellm_import_cannot_abort_app_boot():
+    """3.1.4/3.1.5: `import litellm` at module level killed the frozen exe."""
+    text = (BACKEND / "routers" / "ai_chat.py").read_text(encoding="utf-8")
+    assert "except Exception" in text
+    assert "LiteLLM import failed" in text
+    assert "_LiteLLMUnavailable" in text
 
 
 def test_voucher_backfill_module_is_importable():

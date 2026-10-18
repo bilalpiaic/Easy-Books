@@ -32,3 +32,5 @@ def test_run_packaged_does_not_reload_when_frozen():
     assert "multiprocessing.freeze_support" in text
     assert "reload=False" in text
     assert "import services.voucher_backfill" in text
+    assert "preload_tiktoken_encodings" in text
+    assert "tiktoken_ext.openai_public" in text

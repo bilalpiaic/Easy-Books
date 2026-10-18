@@ -9,7 +9,7 @@
 # whole `alembic/` tree (plus alembic.ini) ships as DATA, not as imports.
 import os
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules, copy_metadata
 
 # SPECPATH is set by PyInstaller when it execs this file.
 try:
@@ -63,10 +63,32 @@ for fn in sorted(os.listdir(_spec_dir)):
 # AFTER a successful migrate + autoseed. Include every JSON under litellm
 # (tokenizer + price map; ~5MB) — not the full 30MB proxy/guardrail tree.
 datas += collect_data_files("litellm", includes=["**/*.json"])
+# 3.1.5 then died on tiktoken: LiteLLM points TIKTOKEN_CACHE_DIR at these
+# SHA1-named BPE blobs (cl100k_base / o200k_base / p50k_base). They are not
+# .json, so the include above missed them and a frozen install would hit
+# the network (or fail offline) even after the plugin is discoverable.
+datas += collect_data_files("litellm", includes=["litellm_core_utils/tokenizers/*"])
 try:
     datas += copy_metadata("litellm")
 except Exception:
     pass
+
+# tiktoken 0.13 encodings are a *namespace* plugin package. Frozen
+# pkgutil.iter_modules(tiktoken_ext.__path__) returned [] in 3.1.5
+# ("Unknown encoding cl100k_base / Plugins found: []"). Ship the plugin
+# directory as DATA plus collect_all so openai_public.py is on disk
+# under _internal/tiktoken_ext/.
+try:
+    import tiktoken_ext as _tiktoken_ext
+    for _p in list(getattr(_tiktoken_ext, "__path__", []) or []):
+        if os.path.isdir(_p):
+            datas.append((_p, "tiktoken_ext"))
+except Exception:
+    pass
+_tiktoken_datas, _tiktoken_bins, _tiktoken_hidden = collect_all("tiktoken")
+_tiktoken_ext_datas, _tiktoken_ext_bins, _tiktoken_ext_hidden = collect_all("tiktoken_ext")
+datas += _tiktoken_datas + _tiktoken_ext_datas
+binaries = list(_tiktoken_bins) + list(_tiktoken_ext_bins)
 
 # ── Hidden imports ──────────────────────────────────────────────────────────
 # uvicorn (lifespan/loop/protocol plugins), sqlmodel, the JWT + crypto stacks,
@@ -82,7 +104,13 @@ hiddenimports = (
     + _walk_local_package("services")
     + _walk_local_package("scripts")       # seed_demo + autoseed_demo (first-run demo load)
     + collect_submodules("weasyprint")    # PDF engine (native libs via contrib hook)
+    + list(_tiktoken_hidden)
+    + list(_tiktoken_ext_hidden)
+    + collect_submodules("tiktoken")
+    + collect_submodules("tiktoken_ext")
     + [
+        "tiktoken_ext",
+        "tiktoken_ext.openai_public",
         "models",
         "models_telecom",
         "models_healthcare",
@@ -111,6 +139,7 @@ hiddenimports = (
 a = Analysis(
     ["run_packaged.py"],
     pathex=["."],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     noarchive=False,

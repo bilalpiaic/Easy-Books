@@ -100,6 +100,27 @@ def preload_alembic_runtime_modules() -> None:
     import services.voucher_backfill as _voucher_backfill  # noqa: F401
 
 
+def preload_tiktoken_encodings() -> None:
+    """Register tiktoken encodings without pkgutil plugin discovery.
+
+    tiktoken 0.13 finds cl100k_base via pkgutil.iter_modules(tiktoken_ext).
+    Frozen 3.1.5 had Plugins found: [] so `import litellm` raised ValueError
+    after migrate+autoseed. Pre-populate ENCODING_CONSTRUCTORS from the
+    openai_public plugin (a real import so Analysis freezes it) before
+    routers/ai_chat.py pulls in LiteLLM.
+    """
+    try:
+        import tiktoken.registry as registry
+        import tiktoken_ext.openai_public as openai_public
+        constructors = dict(openai_public.ENCODING_CONSTRUCTORS)
+        if registry.ENCODING_CONSTRUCTORS is None:
+            registry.ENCODING_CONSTRUCTORS = constructors
+        else:
+            registry.ENCODING_CONSTRUCTORS.update(constructors)
+    except Exception as exc:
+        print(f"[packaged] tiktoken encodings not preloaded: {exc}", flush=True)
+
+
 def migrate() -> None:
     preload_alembic_runtime_modules()
     from alembic.config import Config
@@ -121,6 +142,7 @@ def main() -> None:
     # Frozen installs are often offline. LiteLLM still needs the bundled
     # model_prices JSON either way; skip the GitHub fetch at import.
     os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    preload_tiktoken_encodings()
 
     from local_config import data_dir as get_data_dir, sqlite_path
     _data_dir = get_data_dir()
