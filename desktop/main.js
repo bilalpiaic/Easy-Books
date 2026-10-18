@@ -53,6 +53,8 @@ function sidecarEnv(extra) {
   // Frozen Python on Windows defaults to cp1252; unicode in a print() kills the exe.
   env.PYTHONIOENCODING = "utf-8"
   env.PYTHONUTF8 = "1"
+  // LiteLLM import reads a bundled JSON; don't fetch GitHub on every start.
+  env.LITELLM_LOCAL_MODEL_COST_MAP = env.LITELLM_LOCAL_MODEL_COST_MAP || "true"
   return env
 }
 
@@ -147,13 +149,26 @@ function waitForServer(port, tries, died) {
 
 function failDetail(err) {
   const log = logFile()
+  // Windows error boxes are short. Keep Traceback/FATAL from the TAIL —
+  // 3.1.4 hid FileNotFoundError behind Alembic INFO because we sliced from 0.
+  let output = (_logBuf || "").trim()
+  if (output) {
+    const crashAt = Math.max(
+      output.lastIndexOf("Traceback"),
+      output.lastIndexOf("[migrate] FATAL"),
+      output.lastIndexOf("FileNotFoundError"),
+      output.lastIndexOf("ModuleNotFoundError"),
+    )
+    if (crashAt >= 0) output = output.slice(crashAt)
+    else if (output.length > 2500) output = output.slice(-2500)
+  }
   const parts = [
     String(err && err.message ? err.message : err),
     _spawnErr && `Spawn: ${_spawnErr}`,
     _backendExit !== null && `Backend exit code: ${_backendExit}`,
     _frontendExit !== null && `Frontend exit code: ${_frontendExit}`,
     log && `Log file: ${log}`,
-    _logBuf && `--- last output ---\n${_logBuf.trim()}`,
+    output && `--- last output ---\n${output}`,
   ].filter(Boolean)
   return parts.join("\n\n").slice(0, 3500)
 }

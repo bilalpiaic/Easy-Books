@@ -21,6 +21,10 @@ def test_desktop_main_drains_stdout_and_stderr():
     assert "windowsHide" in text
     assert "failDetail" in text
     assert "backend exited before it was ready" in text
+    assert "LITELLM_LOCAL_MODEL_COST_MAP" in text
+    # 3.1.4 dialog showed Alembic INFO instead of the FileNotFoundError tail.
+    assert 'lastIndexOf("Traceback")' in text
+    assert "FileNotFoundError" in text
 
 
 def test_run_packaged_does_not_reload_when_frozen():
