@@ -27,3 +27,4 @@ def test_run_packaged_does_not_reload_when_frozen():
     text = (ROOT / "backend" / "run_packaged.py").read_text(encoding="utf-8")
     assert "multiprocessing.freeze_support" in text
     assert "reload=False" in text
+    assert "import services.voucher_backfill" in text

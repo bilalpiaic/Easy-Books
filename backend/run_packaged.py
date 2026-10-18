@@ -76,7 +76,32 @@ def write_last_version(data_dir: Path, version: str) -> None:
         pass
 
 
+# First-party modules Alembic env.py / version scripts import at runtime.
+# Those files ship as DATA, so PyInstaller cannot see the imports unless we
+# mention them from this entrypoint. 3.1.2 died with:
+#   ModuleNotFoundError: No module named 'services.voucher_backfill'
+_ALEMBIC_RUNTIME_MODULES: tuple[str, ...] = (
+    "local_config",
+    "models",
+    "services.app_runtime",
+    "services.voucher_backfill",
+)
+
+
+def preload_alembic_runtime_modules() -> None:
+    """Static imports PyInstaller Analysis can follow into the frozen archive.
+
+    Keep each name as a real `import` statement (not importlib with a variable)
+    or the freeze will drop the module again.
+    """
+    import local_config as _local_config  # noqa: F401
+    import models as _models  # noqa: F401
+    import services.app_runtime as _app_runtime  # noqa: F401
+    import services.voucher_backfill as _voucher_backfill  # noqa: F401
+
+
 def migrate() -> None:
+    preload_alembic_runtime_modules()
     from alembic.config import Config
     from alembic import command
     from local_config import sqlite_path
