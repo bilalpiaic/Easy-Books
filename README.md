@@ -360,21 +360,28 @@ Then start Easy-Books again.
 
 Refresh the login page (or restart Easy-Books) to see Trial ended.
 
-**Licensed activation** (unlock, still does not delete the folder or `~/.easy-books`): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID** and the owner email. If the token names a client category (**Basic / Pro / Enterprise**), select that same category. A token that only carries the term (no category) still unlocks: choose the category on this PC when you activate — that choice is the plan stored here. The duration, if any, is already inside the token — the client PC does not set it. Paste the token on the trial-ended screen or Settings → Advanced → Install license, or run:
+**Licensed activation** (unlock; books and the install folder are not deleted): Easy-Books staff issue a signed `EB1.…` token from a **private staff repo** (`Easy-Books-license-issuer` — never cloned onto the client PC). The token is bound to this copy’s **install ID**, the owner email, a client category (**Basic / Pro / Enterprise**, signed as `plan`), and the term (lifetime, or `expires_at`). The client PC does not set the term.
 
-- **Windows:** `docs\Activate_License.bat` (prompts for token, then 1/2/3)
+- **Easy-Books 3.1.10:** paste the token and select the **same** category the token names. A token that omits the category does not unlock 3.1.10.
+- **Easy-Books 3.1.11 and later:** when the token names a category, that category is selected for you. A token that only carries the term still unlocks if you choose Basic, Pro, or Enterprise on this PC — that choice is the plan stored here.
+
+Paste on the trial-ended screen or Settings → Advanced → Install license, or run:
+
+- **Windows desktop (`Easy-Books.Setup.exe`):** `Activate_License.bat` in the install folder next to `Easy-Books.exe` (also Start Menu → Easy-Books). Charges `%APPDATA%\easy-books-desktop` via `easybooks-backend.exe --activate-license`.
+- **Windows script install:** `docs\Activate_License.bat` (charges `%USERPROFILE%\.easy-books`).
 - **macOS / Linux:** `bash docs/Activate_License.sh`
-- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.activate_license --token EB1.… --plan basic`
+- **CLI (git checkout):** `cd backend && PYTHONPATH=. uv run python -m scripts.activate_license --token EB1.… --plan basic`
 
 Settings → Advanced → Install license shows **Perpetual** or the expiry date. After `expires_at` the copy locks again (books are not deleted); paste a new token to renew.
 
 **Deactivate** (remove the license file on this PC; type `DEACTIVATE`):
 
-- **Windows:** `docs\Deactivate_License.bat`
+- **Windows desktop:** `Deactivate_License.bat` next to `Easy-Books.exe` (charges `%APPDATA%\easy-books-desktop`).
+- **Windows script install:** `docs\Deactivate_License.bat` (charges `%USERPROFILE%\.easy-books`).
 - **macOS / Linux:** `bash docs/Deactivate_License.sh`
-- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.deactivate_license` (or `--yes`)
+- **CLI (git checkout):** `cd backend && PYTHONPATH=. uv run python -m scripts.deactivate_license` (or `--yes`)
 
-The license file is written in the books data dir (`~/.easy-books/.easy-books-license`), never `backend/`. This product tree only **verifies, activates, and deactivates**; it does not mint tokens. Signing up with a real email does **not** license the install. `EB_SKIP_DEMO_TRIAL=true` remains a licensed override. `dev.sh` is not a standalone install and is not limited.
+The license file is written in the books data dir (`%APPDATA%\easy-books-desktop\.easy-books-license` for the Setup.exe, `~/.easy-books/.easy-books-license` for the script install), never `backend/`. This product tree only **verifies, activates, and deactivates**; it does not mint tokens. Signing up with a real email does **not** license the install. `EB_SKIP_DEMO_TRIAL=true` remains a licensed override. `dev.sh` is not a standalone install and is not limited.
 
 The **desktop (Electron) app** also auto-loads the 9 demo companies on first install (`SEED_DEMO=true` default; a startup splash is shown during the one-time seed). Set `SEED_DEMO=false` for a clean desktop install.
 

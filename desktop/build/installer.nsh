@@ -10,4 +10,13 @@
 !macro customInstall
   CreateShortCut "$SMPROGRAMS\Easy-Books\Extend Trial (15 days).lnk" "$INSTDIR\Extend_Trial.bat"
   CreateShortCut "$SMPROGRAMS\Easy-Books\Expire Trial.lnk" "$INSTDIR\Expire_Trial.bat"
+  CreateShortCut "$SMPROGRAMS\Easy-Books\Activate License.lnk" "$INSTDIR\Activate_License.bat"
+  CreateShortCut "$SMPROGRAMS\Easy-Books\Deactivate License.lnk" "$INSTDIR\Deactivate_License.bat"
+!macroend
+
+!macro customUnInstall
+  Delete "$SMPROGRAMS\Easy-Books\Extend Trial (15 days).lnk"
+  Delete "$SMPROGRAMS\Easy-Books\Expire Trial.lnk"
+  Delete "$SMPROGRAMS\Easy-Books\Activate License.lnk"
+  Delete "$SMPROGRAMS\Easy-Books\Deactivate License.lnk"
 !macroend

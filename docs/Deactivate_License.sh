@@ -2,8 +2,9 @@
 # Field / staff: remove the signed license from this client PC.
 # Run from the Easy-Books docs folder:
 #   bash docs/Deactivate_License.sh
-# Deletes ~/.easy-books/.easy-books-license (or $EB_DATA_DIR).
-# Type DEACTIVATE to confirm. Books and source are not deleted.
+# Deletes ~/.easy-books/.easy-books-license (or $EB_DATA_DIR). The Windows
+# Setup.exe uses %APPDATA%\easy-books-desktop and Deactivate_License.bat next
+# to Easy-Books.exe. Type DEACTIVATE to confirm. Books and source are not deleted.
 #
 # Do NOT run with `sh docs/Deactivate_License.sh` — this script needs bash.
 

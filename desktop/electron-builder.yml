@@ -13,6 +13,8 @@ extraResources:
 extraFiles:
   - { from: build/Extend_Trial.bat, to: Extend_Trial.bat }
   - { from: build/Expire_Trial.bat, to: Expire_Trial.bat }
+  - { from: build/Activate_License.bat, to: Activate_License.bat }
+  - { from: build/Deactivate_License.bat, to: Deactivate_License.bat }
 win:
   icon: build/icon.png
   target: [{ target: nsis, arch: [x64] }]

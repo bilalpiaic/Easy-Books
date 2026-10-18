@@ -209,6 +209,8 @@ def test_run_packaged_starts_trial_clock_before_autoseed():
     assert "dispatch_cli" in text
     assert "--extend-trial" in text
     assert "--expire-trial" in text
+    assert "--activate-license" in text
+    assert "--deactivate-license" in text
 
 
 def test_dispatch_cli_extend_trial(monkeypatch, tmp_path):
@@ -231,6 +233,40 @@ def test_dispatch_cli_extend_trial(monkeypatch, tmp_path):
     )
     assert rc == 0
     assert st.demo_trial_expired() is False
+
+
+def test_dispatch_cli_activate_and_deactivate(monkeypatch, tmp_path):
+    monkeypatch.setenv("EB_STANDALONE", "true")
+    monkeypatch.setenv("EB_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("APP_ENV", "local")
+    seed = __import__("os").urandom(32)
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    priv = Ed25519PrivateKey.from_private_bytes(seed)
+    pub = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    monkeypatch.setenv("EB_LICENSE_SIGNING_SEED", seed.hex())
+    monkeypatch.setenv("EB_LICENSE_PUBKEY_HEX", pub)
+    monkeypatch.setattr(
+        "services.entitlements.apply_licensed_commercial",
+        lambda session: {"applied": False},
+    )
+    import run_packaged
+    from services import standalone_license as lic
+
+    iid = lic.ensure_install_id()
+    token = lic.issue_token(install_id=iid, email="owner@co.test", plan="pro")
+    rc = run_packaged.dispatch_cli(
+        ["run_packaged.py", "--activate-license", "--token", token, "--plan", "pro"]
+    )
+    assert rc == 0
+    assert lic.is_licensed() is True
+    assert lic.license_status()["plan"] == "pro"
+    rc = run_packaged.dispatch_cli(
+        ["run_packaged.py", "--deactivate-license", "--yes"]
+    )
+    assert rc == 0
+    assert lic.is_licensed() is False
 
 
 def test_run_packaged_uses_local_litellm_cost_map():
