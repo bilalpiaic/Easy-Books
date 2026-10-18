@@ -3,8 +3,9 @@
 # Paste the EB1.… token issued by Easy-Books. The private signing seed is
 # NOT in this file. Run from the Easy-Books docs folder:
 #   bash docs/Activate_License.sh
-# Writes ~/.easy-books/.easy-books-license (or $EB_DATA_DIR). Source folder
-# and books are never deleted.
+# Writes ~/.easy-books/.easy-books-license (or $EB_DATA_DIR). The Windows
+# Setup.exe uses %APPDATA%\easy-books-desktop and Activate_License.bat next
+# to Easy-Books.exe. Source folder and books are never deleted.
 #
 # Do NOT run with `sh docs/Activate_License.sh` — this script needs bash.
 

@@ -48,8 +48,13 @@ def test_nsis_installer_kills_stale_easybooks_processes():
     assert "extraFiles" in yml
     assert "Extend_Trial.bat" in yml
     assert "Expire_Trial.bat" in yml
+    assert "Activate_License.bat" in yml
+    assert "Deactivate_License.bat" in yml
     assert "customInstall" in text
     assert "Extend Trial" in text
+    assert "Activate License" in text
+    assert "Deactivate License" in text
+    assert "customUnInstall" in text
 
 
 def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
@@ -69,6 +74,26 @@ def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
     assert "--expire-trial" in expire
     assert "--yes" in expire
     assert "EXPIRE" in expire
+
+
+def test_desktop_license_bats_charge_appdata_not_home_easy_books():
+    """Setup.exe activate/deactivate must hit the desktop books folder."""
+    build = ROOT / "desktop" / "build"
+    activate = (build / "Activate_License.bat").read_text(encoding="utf-8")
+    deactivate = (build / "Deactivate_License.bat").read_text(encoding="utf-8")
+    for text in (activate, deactivate):
+        assert r"%APPDATA%\easy-books-desktop" in text
+        assert r"resources\backend\easybooks-backend.exe" in text
+        assert 'EB_DATA_DIR=%APPDATA%\\easy-books-desktop' in text
+        assert r"%USERPROFILE%\.easy-books" not in text
+        assert "scripts.activate_license" not in text
+        assert "scripts.deactivate_license" not in text
+    assert "--activate-license" in activate
+    assert "EB_LICENSE_TOKEN" in activate
+    assert "EB_LICENSE_PLAN" in activate
+    assert "--deactivate-license" in deactivate
+    assert "--yes" in deactivate
+    assert "DEACTIVATE" in deactivate
 
 
 def test_desktop_app_icon_replaces_electron_default():

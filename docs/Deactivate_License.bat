@@ -4,6 +4,8 @@ title Easy-Books - Deactivate License
 REM Field / staff: remove the signed license from this client PC.
 REM Double-click from the Easy-Books docs folder. Deletes
 REM %USERPROFILE%\.easy-books\.easy-books-license (or %EB_DATA_DIR%).
+REM The Windows Setup.exe uses a different books folder. For that install,
+REM run Deactivate_License.bat next to Easy-Books.exe (%%APPDATA%%\easy-books-desktop).
 REM Type DEACTIVATE to confirm. Books and source are not deleted.
 
 echo ============================================================

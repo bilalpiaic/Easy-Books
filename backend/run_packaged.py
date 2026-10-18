@@ -136,9 +136,10 @@ def migrate() -> None:
 def dispatch_cli(argv: list[str] | None = None) -> str | int:
     """Field tools on the frozen exe, or ``serve`` for the normal desktop boot.
 
-    ``easybooks-backend.exe --extend-trial`` / ``--expire-trial`` skip migrate
-    and uvicorn so Extend_Trial.bat / Expire_Trial.bat next to Easy-Books.exe
-    can rewrite stamps without binding :8000.
+    ``easybooks-backend.exe --extend-trial`` / ``--expire-trial`` /
+    ``--activate-license`` / ``--deactivate-license`` skip migrate and uvicorn
+    so the bats next to Easy-Books.exe can rewrite the desktop books folder
+    (``%APPDATA%\\easy-books-desktop``) without binding :8000.
     """
     args = list(sys.argv if argv is None else argv)
     if len(args) > 1 and args[1] in ("--extend-trial", "extend-trial"):
@@ -147,6 +148,12 @@ def dispatch_cli(argv: list[str] | None = None) -> str | int:
     if len(args) > 1 and args[1] in ("--expire-trial", "expire-trial"):
         from scripts.expire_trial import main as expire_main
         return expire_main(args[2:])
+    if len(args) > 1 and args[1] in ("--activate-license", "activate-license"):
+        from scripts.activate_license import main as activate_main
+        return activate_main(args[2:])
+    if len(args) > 1 and args[1] in ("--deactivate-license", "deactivate-license"):
+        from scripts.deactivate_license import main as deactivate_main
+        return deactivate_main(args[2:])
     return "serve"
 
 

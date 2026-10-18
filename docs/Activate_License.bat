@@ -5,6 +5,8 @@ REM Field tool: activate a signed Easy-Books install license.
 REM Paste the EB1. token issued by Easy-Books. The private signing seed is
 REM NOT in this file. Double-click this file from the Easy-Books docs folder.
 REM Writes %USERPROFILE%\.easy-books\.easy-books-license (or %EB_DATA_DIR%).
+REM The Windows Setup.exe uses a different books folder. For that install,
+REM run Activate_License.bat next to Easy-Books.exe (%%APPDATA%%\easy-books-desktop).
 REM Source folder and books are never deleted.
 
 echo ============================================================
