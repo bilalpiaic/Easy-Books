@@ -45,6 +45,6 @@ fi
 
 [ -f "$DEST/install-and-run.sh" ] || die "install-and-run.sh not found in $DEST."
 cd "$DEST"
-chmod +x install-and-run.sh 2>/dev/null || true
+chmod +x install-and-run.sh update.sh 2>/dev/null || true
 log "Launching the installer…"
 exec ./install-and-run.sh "${@:2}"

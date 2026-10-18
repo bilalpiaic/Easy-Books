@@ -91,10 +91,7 @@ async def trigger_update(
 
         _discard_installer_drift(_REPO)
 
-        pull = subprocess.run(
-            ["git", "pull", "--ff-only"],
-            capture_output=True, text=True, cwd=str(_REPO),
-        )
+        pull = _pull_ff(_REPO)
         if pull.returncode != 0:
             _phase = "error"
             msg = (pull.stderr or pull.stdout or "git pull failed").strip()
@@ -317,6 +314,24 @@ def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], capture_output=True, text=True, cwd=str(_REPO),
     ).stdout.strip()
+
+
+def _pull_ff(repo: Path | None = None) -> subprocess.CompletedProcess:
+    """Fast-forward pull. Use the tracking branch when set, else origin/main.
+
+    A first update after install can lack `@{u}` (clone without -u, copied
+    checkout). `git pull --ff-only` then fails even when origin/main is
+    fetchable — the same gap update.sh / update.ps1 close.
+    """
+    cwd = str(repo or _REPO)
+    upstream = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        capture_output=True, text=True, cwd=cwd,
+    )
+    cmd = ["git", "pull", "--ff-only"]
+    if upstream.returncode != 0:
+        cmd.extend(["origin", "main"])
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
 
 
 # Keep in sync with update.sh / update.ps1 INSTALLER_DRIFT.
