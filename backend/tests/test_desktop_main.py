@@ -71,6 +71,29 @@ def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
     assert "EXPIRE" in expire
 
 
+def test_desktop_app_icon_replaces_electron_default():
+    """Windows/mac installers use the Easy-Books EB mark, not Electron's atom."""
+    png = ROOT / "desktop" / "build" / "icon.png"
+    ico = ROOT / "desktop" / "build" / "icon.ico"
+    yml = (ROOT / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
+    main = MAIN.read_text(encoding="utf-8")
+    assert png.is_file()
+    assert png.stat().st_size > 20_000
+    header = png.read_bytes()[:16]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    # IHDR width/height at bytes 16-23 of the file (8 sig + 8 chunk hdr)
+    import struct
+    raw = png.read_bytes()
+    width, height = struct.unpack(">II", raw[16:24])
+    assert width >= 512 and height >= 512
+    assert ico.is_file()
+    assert "icon: build/icon.png" in yml
+    assert "build/icon.png" in yml
+    assert "appIconPath" in main
+    assert "icon: appIconPath()" in main
+    assert "splashUrl" in main
+
+
 def test_run_packaged_does_not_reload_when_frozen():
     text = (ROOT / "backend" / "run_packaged.py").read_text(encoding="utf-8")
     assert "multiprocessing.freeze_support" in text
