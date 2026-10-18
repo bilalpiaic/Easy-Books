@@ -97,7 +97,7 @@ def test_desktop_license_bats_charge_appdata_not_home_easy_books():
 
 
 def test_desktop_app_icon_replaces_electron_default():
-    """Windows/mac installers use the Easy-Books 3d-rain-b mark, not Electron's atom."""
+    """Windows/mac installers use the brushed-gold EB mark, not Electron's atom."""
     png = ROOT / "desktop" / "build" / "icon.png"
     ico = ROOT / "desktop" / "build" / "icon.ico"
     yml = (ROOT / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
@@ -118,23 +118,31 @@ def test_desktop_app_icon_replaces_electron_default():
     assert "appIconPath" in main
     assert "icon: appIconPath()" in main
     assert "splashUrl" in main
-    # 3d-rain-b: matrix-green fill inside the EB letters (not the old gold-only EB).
+    # Brushed-gold EB: warm metal field, transparent corners, no matrix-green fill.
     from PIL import Image
     im = Image.open(png).convert("RGBA")
-    greens = 0
+    golds = greens = 0
     px = im.load()
     step = max(1, im.size[0] // 128)
     for y in range(0, im.size[1], step):
         for x in range(0, im.size[0], step):
             r, g, b, a = px[x, y]
+            if a > 200 and r > g > b and r > 120 and (r - b) > 30:
+                golds += 1
             if a > 200 and g > r + 20 and g > b + 20 and g > 30:
                 greens += 1
-    assert greens > 40, f"icon.png is missing matrix-rain green pixels ({greens})"
+    assert golds > 200, f"icon.png is missing brushed-gold pixels ({golds})"
+    assert greens < 10, f"icon.png still has matrix-rain green pixels ({greens})"
     assert px[0, 0][3] == 0 and px[im.size[0] - 1, 0][3] == 0
+    web = Image.open(ROOT / "frontend" / "public" / "icons" / "icon-512.png").convert("RGBA")
+    assert web.size == (512, 512)
+    assert web.getpixel((0, 0))[3] == 0
+    wr, wg, wb, wa = web.getpixel((web.size[0] // 2, web.size[1] // 2))
+    assert wa == 255 and wr > wg > wb and wr > 120
 
 
 def test_app_logo_used_on_login_and_topnav():
-    """Login family + top-left chrome render the 3d-rain-b mark, not a gold letter."""
+    """Login family + top-left chrome render the shared EB mark."""
     frontend = ROOT / "frontend" / "src"
     logo = (frontend / "components" / "AppLogo.tsx").read_text(encoding="utf-8")
     assert 'src="/icons/icon-512.png"' in logo

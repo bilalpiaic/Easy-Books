@@ -1,7 +1,7 @@
 appId: app.easybooks.desktop
 productName: Easy-Books
 directories: { output: dist, buildResources: build }
-# Easy-Books 3d-rain-b mark (build/icon.png 1024²). electron-builder builds .ico/.icns.
+# Easy-Books brushed-gold EB mark (build/icon.png 1024²). electron-builder builds .ico/.icns.
 files: ["main.js", "preload.js", "package.json", "build/icon.png"]
 extraResources:
   - { from: resources/backend,  to: backend }

@@ -5,7 +5,7 @@ type AppLogoProps = {
   className?: string
 }
 
-/** Canonical Easy-Books mark (3d-rain-b) — login, chrome, PWA. */
+/** Canonical Easy-Books mark (brushed-gold EB) — login, chrome, PWA. */
 export default function AppLogo({ size = 48, className }: AppLogoProps) {
   return (
     <img
