@@ -13,8 +13,10 @@ CLI:
     cd backend
     PYTHONPATH=. uv run python -m scripts.activate_license --token EB1.... --plan basic
 
-``--plan`` is required: ``basic`` (Starter), ``pro``, or ``enterprise``. It
-must match the plan signed into the token. Or set ``EB_LICENSE_PLAN``.
+``--plan`` is required: ``basic`` (Starter), ``pro``, or ``enterprise``.
+When the token names a plan, the selection must match. When the token
+omits a plan, this category is the plan stored on this PC. Or set
+``EB_LICENSE_PLAN``.
 
 Or paste the token and pick the category when prompted. Restart Easy-Books
 afterwards. Source folder and books are not deleted.

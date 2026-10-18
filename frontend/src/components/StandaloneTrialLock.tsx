@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { apiBase } from "@/lib/api"
 import { LicensePlanPicker, type LicensePlanId } from "@/components/LicensePlanPicker"
+import { licenseActivateBlock, licenseCategoryHint, peekLicense } from "@/lib/licenseToken"
 import AppLogo from "@/components/AppLogo"
 
 export type DemoTrial = {
@@ -85,10 +86,22 @@ export function StandaloneTrialLock({ days = 15 }: { days?: number }) {
     }
   }
 
+  const peeked = peekLicense(token)
+  const peekedPlan = peeked.kind === "planned" ? peeked.plan : ""
+
+  useEffect(() => {
+    if (peekedPlan) setPlan(peekedPlan)
+  }, [peekedPlan])
+
   const activate = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = token.trim()
-    if (!trimmed || !plan || busy) return
+    const blocked = licenseActivateBlock(trimmed, plan)
+    if (blocked) {
+      setError(blocked)
+      return
+    }
+    if (busy) return
     setBusy(true)
     setError("")
     try {
@@ -149,7 +162,12 @@ export function StandaloneTrialLock({ days = 15 }: { days?: number }) {
           )}
 
           <form onSubmit={activate} className="mt-4 space-y-3">
-            <LicensePlanPicker value={plan} onChange={setPlan} disabled={busy} />
+            <LicensePlanPicker
+              value={plan}
+              onChange={setPlan}
+              disabled={busy}
+              hint={licenseCategoryHint(peeked)}
+            />
             <label className="block text-xs uppercase tracking-wide text-[#1a1814]/50">
               License token
             </label>
@@ -163,7 +181,7 @@ export function StandaloneTrialLock({ days = 15 }: { days?: number }) {
             {error && <p className="text-sm text-red-700">{error}</p>}
             <button
               type="submit"
-              disabled={busy || !token.trim() || !plan}
+              disabled={busy || !token.trim()}
               className="w-full px-4 py-2 rounded-lg text-sm font-medium bg-[#1a1814] text-white hover:bg-[#1a1814]/80 disabled:opacity-50"
             >
               {busy ? "Activating…" : "Activate license"}

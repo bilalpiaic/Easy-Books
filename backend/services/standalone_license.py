@@ -6,11 +6,13 @@ after the 15-day trial. Tokens are Ed25519-signed:
 
     EB1.<base64url(json payload)>.<base64url(signature)>
 
-Payload: ``v``, ``install_id``, ``email``, ``issued_at``, required ``plan``
+Payload: ``v``, ``install_id``, ``email``, ``issued_at``, optional ``plan``
 (``starter`` / Basic, ``pro``, or ``enterprise``; alias ``basic`` → starter),
 optional ``expires_at``, optional ``addons`` (extra module ids beyond the
-plan). Activating a client requires selecting that same category — token
-and selection must match. Tokens with no plan do not unlock.
+plan). When the token names a plan, the category selected at activation
+must match. Staff tokens that only bind install id, email, and term (no
+``plan``) still unlock: the category selected on this PC is the commercial
+plan stored with the license.
 The public key ships in this module so the **client install can verify**
 a token. Minting tokens is **not** part of this product tree — field staff
 use the private repo ``bilalpiaic/Easy-Books-license-issuer`` on their own
@@ -181,9 +183,6 @@ PLAN_LABELS = {
     "enterprise": "Enterprise",
 }
 PLAN_REQUIRED = "Select Basic, Pro, or Enterprise to activate this client."
-PLAN_MISSING_ON_TOKEN = (
-    "This license has no plan. Ask Easy-Books to reissue it as Basic, Pro, or Enterprise."
-)
 
 
 def _normalize_plan(plan: str | None, *, required: bool = False) -> str | None:
@@ -396,19 +395,19 @@ def activate_token(
     """Verify, bind to this install id, and write ``.easy-books-license``.
 
     ``selected_plan`` is the Basic / Pro / Enterprise category chosen at
-    activation; it must match the signed token ``plan``.
+    activation. It must match a signed ``plan``. When the token omits
+    ``plan``, that selection is the commercial plan stored on this PC.
     """
     payload = parse_token(token)
     token_plan = payload.get("plan")
-    if not token_plan:
-        raise LicenseError(PLAN_MISSING_ON_TOKEN, "license_plan")
     chosen = _normalize_plan(selected_plan, required=True)
-    if chosen != token_plan:
+    if token_plan and chosen != token_plan:
         raise LicenseError(
             f"This license is for {PLAN_LABELS[token_plan]}. "
             "Select that category to activate.",
             "license_plan_mismatch",
         )
+    applied_plan = token_plan or chosen
     iid = ensure_install_id()
     if payload["install_id"] != iid:
         raise LicenseError(
@@ -428,7 +427,7 @@ def activate_token(
         "email": payload["email"],
         "issued_at": payload.get("issued_at"),
         "expires_at": payload.get("expires_at"),
-        "plan": payload.get("plan"),
+        "plan": applied_plan,
         "addons": payload.get("addons") or [],
     }
     _write_replace(license_path(), json.dumps(record, indent=2) + "\n")
@@ -482,6 +481,19 @@ def is_licensed() -> bool:
     return True
 
 
+def _stored_plan(data: dict[str, Any] | None) -> str | None:
+    """Plan written at activation. Used when the signed token omits ``plan``."""
+    if not data:
+        return None
+    raw = data.get("plan")
+    if raw in (None, ""):
+        return None
+    try:
+        return _normalize_plan(str(raw))
+    except LicenseError:
+        return None
+
+
 def license_status() -> dict[str, Any]:
     """Public payload for GET /api/license/status (allowed while locked)."""
     from services.standalone_trial import demo_trial_applies, trial_info
@@ -510,7 +522,9 @@ def license_status() -> dict[str, Any]:
         "issued_at": (payload or {}).get("issued_at") if licensed else None,
         "expires_at": (payload or {}).get("expires_at") if licensed else None,
         "activated_at": (data or {}).get("activated_at") if licensed else None,
-        "plan": (payload or {}).get("plan") if licensed else None,
+        "plan": (
+            ((payload or {}).get("plan") or _stored_plan(data)) if licensed else None
+        ),
         "addons": ((payload or {}).get("addons") or []) if licensed else [],
         "data_dir": str(books_data_dir()),
         "trial": trial_info(),

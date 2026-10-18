@@ -1,6 +1,7 @@
 """Signed standalone install license — unlock after the 15-day trial."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -279,6 +280,102 @@ def test_activate_token_rejects_missing_or_mismatched_category(monkeypatch, tmp_
     info = lic.activate_token(token, emails=[], selected_plan="basic")
     assert info["licensed"] is True
     assert info["plan"] == "starter"
+
+
+def _issue_planless(lic, **kwargs):
+    """Staff-issuer shape: install id, email, and optional expiry. No plan claim."""
+    seed = os.environ["EB_LICENSE_SIGNING_SEED"]
+    issued = kwargs.get("issued_at") or datetime.now(timezone.utc)
+    payload = {
+        "v": 1,
+        "install_id": kwargs["install_id"],
+        "email": str(kwargs["email"]).strip().lower(),
+        "issued_at": lic._format_dt(issued),
+    }
+    if kwargs.get("expires_at") is not None:
+        payload["expires_at"] = lic._format_dt(kwargs["expires_at"])
+    raw = lic._canonical_payload(payload)
+    sig = lic._private_key(seed).sign(raw)
+    return f"EB1.{lic._b64url_encode(raw)}.{lic._b64url_encode(sig)}"
+
+
+# Token minted by the staff issuer (term only). Signature matches the shipped key.
+_STAFF_PLANLESS = (
+    "EB1.eyJlbWFpbCI6Im1iaWxhbDcxQGdtYWlsLmNvbSIsImluc3RhbGxfaWQiOiIyNTgwNTA1MC0yNjk1LTRiMmEtOWUyMi1jYmM2ZWZiODc2OTQiLCJpc3N1ZWRfYXQiOiIyMDI2LTEwLTE4VDE4OjQ1OjQ5WiIsInYiOjF9"
+    ".Zov7-oT08ql-0XKgeCKCoP-MsYNQkxBPPbZAcE75mfN8Ws0KaN62BApsHgKuUOThnOTe-fnvhyjgSD5JiLR9CA"
+)
+
+
+def test_staff_planless_token_unlocks_selected_category(monkeypatch, tmp_path):
+    """3.1.10 used to reject this token with 'this license has no plan'."""
+    _standalone(monkeypatch, tmp_path)
+    monkeypatch.delenv("EB_LICENSE_PUBKEY_HEX", raising=False)
+    from services import standalone_license as lic
+    from services.standalone_license import LicenseError
+
+    (tmp_path / lic.INSTALL_ID_NAME).write_text(
+        "25805050-2695-4b2a-9e22-cbc6efb87694\n",
+        encoding="utf-8",
+    )
+    payload = lic.parse_token(_STAFF_PLANLESS)
+    assert payload["plan"] is None
+    assert payload.get("expires_at") in (None, "")
+    try:
+        lic.activate_token(_STAFF_PLANLESS, emails=[], selected_plan=None)
+        assert False, "expected LicenseError"
+    except LicenseError as exc:
+        assert exc.code == "license_plan"
+        assert not lic.is_licensed()
+    info = lic.activate_token(
+        _STAFF_PLANLESS,
+        emails=[("mbilal71@gmail.com", "owner")],
+        selected_plan="enterprise",
+    )
+    assert info["licensed"] is True
+    assert info["plan"] == "enterprise"
+    assert info["email"] == "mbilal71@gmail.com"
+    assert info["expires_at"] in (None, "")
+    assert lic.is_licensed() is True
+
+
+def test_planless_token_applies_selected_category(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("ENFORCE_MODULE_PLANS", "true")
+    _standalone(monkeypatch, tmp_path)
+    _ephemeral_keypair(monkeypatch)
+    from services import standalone_license as lic
+
+    r = client.post("/api/auth/signup", json={
+        "email": "owner.planless@co.test",
+        "password": "pw12345678",
+        "full_name": "Owner",
+        "company_name": "Planless Co",
+    })
+    assert r.status_code == 200, r.text
+    iid = client.get("/api/license/status").json()["install_id"]
+    token = _issue_planless(lic, install_id=iid, email="owner.planless@co.test")
+    activated = client.post("/api/license/activate", json={"token": token, "plan": "pro"})
+    assert activated.status_code == 200, activated.text
+    body = activated.json()
+    assert body["licensed"] is True
+    assert body["plan"] == "pro"
+    assert body["expires_at"] in (None, "")
+    assert body["commercial"]["applied"] is True
+    assert body["commercial"]["plan"] == "pro"
+
+
+def test_signed_plan_is_not_replaced_by_the_license_file(monkeypatch, tmp_path):
+    _standalone(monkeypatch, tmp_path)
+    _ephemeral_keypair(monkeypatch)
+    from services import standalone_license as lic
+
+    iid = lic.ensure_install_id()
+    token = _issue(lic, install_id=iid, email="owner@co.test", plan="starter")
+    lic.activate_token(token, emails=[], selected_plan="basic")
+    path = lic.license_path()
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["plan"] = "enterprise"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert lic.license_status()["plan"] == "starter"
 
 
 def test_issue_token_rejects_unknown_addon(monkeypatch, tmp_path):
