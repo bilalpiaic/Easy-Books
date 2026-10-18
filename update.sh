@@ -17,6 +17,9 @@ fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+# Zip extracts and some copies drop +x; keep both scripts runnable after
+# the first install so `./update.sh` works on the next run.
+chmod +x "$ROOT/update.sh" "$ROOT/install-and-run.sh" 2>/dev/null || true
 
 echo "Updating Easy-Books — your data in ${EB_DATA_DIR:-$HOME/.easy-books} is left untouched."
 
@@ -68,10 +71,22 @@ if [ -f "$layout" ] && grep -q FloatingStack "$layout" 2>/dev/null; then
   git checkout -- "$layout" 2>/dev/null || true
 fi
 
-# Prefer tracking branch when configured; fall back to origin/main.
+# Prefer tracking branch when configured; fall back to origin/main so the
+# first `./update.sh` after install still works when upstream is missing
+# (clone without -u, copied checkout, some GUI git clients).
 git fetch --quiet origin 2>/dev/null || true
 
-if ! git pull --ff-only; then
+before="$(git rev-parse HEAD)"
+
+pull_ff() {
+  if git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+    git pull --ff-only
+  else
+    git pull --ff-only origin main
+  fi
+}
+
+if ! pull_ff; then
   echo "" >&2
   echo "✖ git pull --ff-only failed — local files are blocking the update." >&2
   echo "  Working tree:" >&2
@@ -86,10 +101,20 @@ if ! git pull --ff-only; then
   exit 1
 fi
 
+git branch --set-upstream-to=origin/main >/dev/null 2>&1 || true
+after="$(git rev-parse HEAD)"
+
 # Re-discard in case the pull brought an older update.sh that still left drift
 # from a concurrent installer write (race on long builds — belt and braces).
 discard_installer_drift
 
 # Always invoke via bash so a missing +x bit on install-and-run.sh cannot fail
 # the update on a fresh Debian clone.
-exec bash "$ROOT/install-and-run.sh" --rebuild
+# First run after install is usually already at origin/main — do not force a
+# multi-minute --rebuild; install-and-run.sh still rebuilds when HEAD moved
+# or standalone/server.js is missing. Pass --rebuild to force anyway.
+rebuild=()
+if [ "${1:-}" = "--rebuild" ] || [ "$before" != "$after" ]; then
+  rebuild=(--rebuild)
+fi
+exec bash "$ROOT/install-and-run.sh" "${rebuild[@]}"

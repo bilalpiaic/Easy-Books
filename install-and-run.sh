@@ -14,6 +14,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+# First launch after a zip/copy install: make update.sh executable so the
+# documented post-install `./update.sh` works without a manual chmod.
+chmod +x "$ROOT/update.sh" "$ROOT/install-and-run.sh" 2>/dev/null || true
 # Optional OneDrive/Google Drive portable mode (easy-books-portable.env or
 # .easy-books-portable). Leaves EB_DATA_DIR at ~/.easy-books when unset.
 # shellcheck disable=SC1091

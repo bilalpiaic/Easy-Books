@@ -20,7 +20,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 def _init_repo(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
-    _git(repo, "init", "-q")
+    _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.email", "test@test.local")
     _git(repo, "config", "user.name", "Test")
 
@@ -127,3 +127,44 @@ def test_update_scripts_discard_frontend_package_lock():
     ps1 = (root / "install-and-run.ps1").read_text(encoding="utf-8")
     assert "npm ci --ignore-scripts" in ps1
     assert "npm install --ignore-scripts" not in ps1
+
+
+def test_pull_ff_falls_back_to_origin_main_when_upstream_missing(tmp_path):
+    """First update after some installs has no @{u}; origin/main must still pull."""
+    from routers.system_update import _pull_ff
+
+    upstream = tmp_path / "upstream"
+    _init_repo(upstream)
+    (upstream / "README.md").write_text("v1\n")
+    _git(upstream, "add", ".")
+    _git(upstream, "commit", "-q", "-m", "initial")
+
+    local = tmp_path / "local"
+    _git(tmp_path, "clone", "-q", str(upstream), str(local))
+    _git(local, "branch", "--unset-upstream")
+
+    (upstream / "README.md").write_text("v2\n")
+    _git(upstream, "add", ".")
+    _git(upstream, "commit", "-q", "-m", "next")
+
+    result = _pull_ff(local)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert (local / "README.md").read_text() == "v2\n"
+
+
+def test_update_scripts_fall_back_to_origin_main_and_skip_forced_rebuild():
+    """Post-install update must pull origin/main and not always --rebuild."""
+    root = Path(__file__).resolve().parents[2]
+    sh = (root / "update.sh").read_text(encoding="utf-8")
+    assert "git pull --ff-only origin main" in sh
+    assert "rebuild=(--rebuild)" in sh
+    assert 'exec bash "$ROOT/install-and-run.sh" "${rebuild[@]}"' in sh
+    ps1 = (root / "update.ps1").read_text(encoding="utf-8")
+    assert "git pull --ff-only origin main" in ps1
+    assert "install-and-run.ps1" in ps1
+    assert "$Rebuild -or ($before -ne $after)" in ps1
+    bootstrap = (root / "bootstrap.sh").read_text(encoding="utf-8")
+    assert "chmod +x install-and-run.sh update.sh" in bootstrap
+    installer = (root / "install-and-run.sh").read_text(encoding="utf-8")
+    assert 'chmod +x "$ROOT/update.sh"' in installer
+
