@@ -6,10 +6,11 @@ and ``EB_DATA_DIR`` books are **not** deleted so a licensed unlock can resume
 the same data.
 
 The clock is write-once in the **books data dir** (``.demo-trial-started`` under
-``EB_DATA_DIR``, else portable ``<repo>/data``, else ``~/.easy-books`` — never
-the ``backend/`` package folder) and, outside pytest, also in the install
-checkout (``.easy-books-trial``) so this folder stays bound to the original
-start date. SQLite ``tenant.created_at`` backfills if stamps are missing.
+``EB_DATA_DIR``, else frozen Electron userData, else portable ``<repo>/data``,
+else ``~/.easy-books`` — never the ``backend/`` package folder) and, outside
+pytest, also in the install checkout (``.easy-books-trial``). SQLite
+``tenant.created_at`` backfills only when that date is still inside the trial
+window — demo seed history (two fiscal years) must not lock a first install.
 Once expiry is observed, expired markers stay set even if the system clock
 is wound back.
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import math
 import os
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,11 @@ STAMP_NAME = ".demo-trial-started"
 EXPIRED_NAME = ".demo-trial-expired"
 INSTALL_STAMP_NAME = ".easy-books-trial"
 INSTALL_EXPIRED_NAME = ".easy-books-trial-expired"
+# Electron package.json "name" — app.getPath("userData") on Windows.
+DESKTOP_APP_DATA_NAME = "easy-books-desktop"
+# QA force-expire backdates by trial_days+1 (~16). Demo seed backdates tenants
+# by ~two fiscal years. Only treat the latter as a poisoned first-install clock.
+SEED_POISON_EXTRA_DAYS = 7
 
 def trial_expired_detail() -> str:
     return (
@@ -82,15 +89,39 @@ def demo_trial_applies() -> bool:
     return (os.environ.get("APP_ENV") or "").strip().lower() == "local"
 
 
+def frozen_desktop_data_dir() -> Path | None:
+    """Electron userData when the frozen sidecar is launched without EB_DATA_DIR.
+
+    ``desktop/main.js`` sets ``EB_DATA_DIR`` to ``app.getPath("userData")``
+    (``%APPDATA%\\easy-books-desktop`` on Windows). Field tools that invoke
+    ``easybooks-backend.exe --extend-trial`` must charge that same folder, not
+    ``~/.easy-books`` (the script-installer default).
+    """
+    if not getattr(sys, "frozen", False):
+        return None
+    if sys.platform == "win32":
+        appdata = (os.environ.get("APPDATA") or "").strip()
+        if appdata:
+            return Path(appdata) / DESKTOP_APP_DATA_NAME
+        return None
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / DESKTOP_APP_DATA_NAME
+    return Path.home() / ".config" / DESKTOP_APP_DATA_NAME
+
+
 def books_data_dir() -> Path:
     """Where standalone books and trial stamps live (same as install-and-run).
 
-    ``EB_DATA_DIR`` if set, else portable ``<repo>/data``, else ``~/.easy-books``.
-    Not ``backend/`` — that is only ``local_config.data_dir()``'s dev default.
+    ``EB_DATA_DIR`` if set, else the frozen Electron userData folder, else
+    portable ``<repo>/data``, else ``~/.easy-books``. Not ``backend/`` — that
+    is only ``local_config.data_dir()``'s dev default.
     """
     raw = (os.environ.get("EB_DATA_DIR") or "").strip()
     if raw:
         return Path(raw).expanduser()
+    desktop = frozen_desktop_data_dir()
+    if desktop is not None:
+        return desktop
     from local_config import is_portable, repo_root
 
     if is_portable():
@@ -187,6 +218,58 @@ def _unlink_quiet(path: Path) -> None:
         return
 
 
+def _sqlite_created_at() -> datetime | None:
+    """Filesystem birth time of ``database.db`` (Windows creation / macOS birth).
+
+    Linux ``st_ctime`` is inode-change (updates on every write) so it is not
+    used — a poisoned clock on Linux is repaired by skipping historical tenant
+    backfill instead.
+    """
+    try:
+        from local_config import sqlite_path
+
+        path = Path(sqlite_path())
+        if not path.is_file():
+            return None
+        st = path.stat()
+        if sys.platform == "win32":
+            ts = st.st_ctime
+        else:
+            ts = getattr(st, "st_birthtime", None)
+            if ts is None:
+                return None
+        return datetime.fromtimestamp(float(ts), tz=timezone.utc)
+    except OSError:
+        return None
+
+
+def _repair_seed_poisoned_clock() -> None:
+    """Undo a first-install lock caused by demo-seed historical tenant dates.
+
+    3.1.0–3.1.7 copied ``MIN(tenant.created_at)`` (~two fiscal years back) into
+    the trial stamp after autoseed, then latched ``.demo-trial-expired``.
+    Distinguish that from QA ``force_expire_trial`` (backdates ~16 days) and
+    from a real 15-day expiry (stamp age ≈ trial_days).
+    """
+    stamp = _read_stamp()
+    if stamp is None:
+        return
+    now = _now()
+    if (now - stamp) <= timedelta(days=trial_days() + SEED_POISON_EXTRA_DAYS):
+        return
+    born = _sqlite_created_at()
+    if born is None or (now - born) > timedelta(days=trial_days()):
+        return
+    started = born if born <= now + timedelta(minutes=5) else now
+    line = _format_dt(started) + "\n"
+    _write_replace(stamp_path(), line)
+    _unlink_quiet(expired_marker_path())
+    install = _install_paths()
+    if install is not None:
+        _write_replace(install[0], line)
+        _unlink_quiet(install[1])
+
+
 def _tenant_min_created_at() -> datetime | None:
     """Earliest tenant row in the on-disk SQLite file, if any.
 
@@ -228,9 +311,13 @@ def ensure_started_at() -> datetime:
     """Return the install clock, creating stamps on first observation.
 
     Existing stamp files are authoritative (so ``extend_trial`` can start a
-    new window). ``tenant.created_at`` is only used when no stamp exists, so
-    deleting the stamp files on an old install cannot reset the clock.
+    new window). ``tenant.created_at`` is only used when no stamp exists *and*
+    that date is still inside the trial window. Demo seed backdates tenants
+    by ~two fiscal years — using that as the clock locked a first install
+    immediately. Deleting stamps on a just-expired copy still cannot reset
+    the clock while the expired latch remains.
     """
+    _repair_seed_poisoned_clock()
     now = _now()
     skew = now + timedelta(minutes=5)
     stamps: list[datetime] = []
@@ -246,12 +333,26 @@ def ensure_started_at() -> datetime:
         started = min(stamps)
     else:
         tenant = _tenant_min_created_at()
-        started = tenant if tenant is not None and tenant <= skew else now
+        if (
+            tenant is not None
+            and tenant <= skew
+            and (now - tenant) <= timedelta(days=trial_days())
+        ):
+            started = tenant
+        else:
+            started = now
     line = _format_dt(started) + "\n"
     _write_once(stamp_path(), line)
     if install is not None:
         _write_once(install[0], line)
     return started
+
+
+def start_trial_clock() -> datetime | None:
+    """Pin the 15-day window before demo seed writes historical tenant dates."""
+    if not demo_trial_applies():
+        return None
+    return ensure_started_at()
 
 
 def _mark_expired() -> None:
@@ -280,9 +381,9 @@ def expired_marker_present() -> bool:
 def demo_trial_expired() -> bool:
     if not demo_trial_applies():
         return False
+    started = ensure_started_at()
     if expired_marker_present():
         return True
-    started = ensure_started_at()
     ends = started + timedelta(days=trial_days())
     if _now() >= ends:
         _mark_expired()

@@ -45,6 +45,86 @@ def test_nsis_installer_kills_stale_easybooks_processes():
     assert "Easy-Books.exe" in text
     assert "easybooks-backend.exe" in text
     assert "include: installer.nsh" in yml or "include: installer.nsh" in yml.replace('"', "")
+    assert "extraFiles" in yml
+    assert "Extend_Trial.bat" in yml
+    assert "Expire_Trial.bat" in yml
+    assert "customInstall" in text
+    assert "Extend Trial" in text
+
+
+def test_desktop_field_trial_bats_charge_appdata_not_home_easy_books():
+    """After Setup.exe the bats live next to Easy-Books.exe, not docs\\."""
+    build = ROOT / "desktop" / "build"
+    extend = (build / "Extend_Trial.bat").read_text(encoding="utf-8")
+    expire = (build / "Expire_Trial.bat").read_text(encoding="utf-8")
+    for text in (extend, expire):
+        assert r"%APPDATA%\easy-books-desktop" in text
+        assert r"resources\backend\easybooks-backend.exe" in text
+        assert 'EB_DATA_DIR=%APPDATA%\\easy-books-desktop' in text
+        assert "scripts.extend_trial" not in text
+        assert "scripts.expire_trial" not in text
+    assert "--extend-trial" in extend
+    assert "EB_EXTEND_TRIAL_PASSWORD" in extend
+    assert "AsSecureString" in extend
+    assert "--expire-trial" in expire
+    assert "--yes" in expire
+    assert "EXPIRE" in expire
+
+
+def test_desktop_app_icon_replaces_electron_default():
+    """Windows/mac installers use the Easy-Books 3d-rain-b mark, not Electron's atom."""
+    png = ROOT / "desktop" / "build" / "icon.png"
+    ico = ROOT / "desktop" / "build" / "icon.ico"
+    yml = (ROOT / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
+    main = MAIN.read_text(encoding="utf-8")
+    assert png.is_file()
+    assert png.stat().st_size > 20_000
+    header = png.read_bytes()[:16]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    # IHDR width/height at bytes 16-23 of the file (8 sig + 8 chunk hdr)
+    import struct
+    raw = png.read_bytes()
+    width, height = struct.unpack(">II", raw[16:24])
+    assert width >= 512 and height >= 512
+    assert ico.is_file()
+    assert ico.stat().st_size > 20_000
+    assert "icon: build/icon.png" in yml
+    assert "build/icon.png" in yml
+    assert "appIconPath" in main
+    assert "icon: appIconPath()" in main
+    assert "splashUrl" in main
+    # 3d-rain-b: matrix-green fill inside the EB letters (not the old gold-only EB).
+    from PIL import Image
+    im = Image.open(png).convert("RGBA")
+    greens = 0
+    px = im.load()
+    step = max(1, im.size[0] // 128)
+    for y in range(0, im.size[1], step):
+        for x in range(0, im.size[0], step):
+            r, g, b, a = px[x, y]
+            if a > 200 and g > r + 20 and g > b + 20 and g > 30:
+                greens += 1
+    assert greens > 40, f"icon.png is missing matrix-rain green pixels ({greens})"
+    assert px[0, 0][3] == 0 and px[im.size[0] - 1, 0][3] == 0
+
+
+def test_app_logo_used_on_login_and_topnav():
+    """Login family + top-left chrome render the 3d-rain-b mark, not a gold letter."""
+    frontend = ROOT / "frontend" / "src"
+    logo = (frontend / "components" / "AppLogo.tsx").read_text(encoding="utf-8")
+    assert 'src="/icons/icon-512.png"' in logo
+    surfaces = [
+        frontend / "app" / "login" / "page.tsx",
+        frontend / "app" / "signup" / "page.tsx",
+        frontend / "app" / "forgot-password" / "page.tsx",
+        frontend / "app" / "reset-password" / "page.tsx",
+        frontend / "components" / "StandaloneTrialLock.tsx",
+        frontend / "components" / "TopNav.tsx",
+    ]
+    for path in surfaces:
+        text = path.read_text(encoding="utf-8")
+        assert "AppLogo" in text, path.name
+        assert "from \"@/components/AppLogo\"" in text or "from '@/components/AppLogo'" in text
 
 
 def test_run_packaged_does_not_reload_when_frozen():
@@ -54,3 +134,5 @@ def test_run_packaged_does_not_reload_when_frozen():
     assert "import services.voucher_backfill" in text
     assert "preload_tiktoken_encodings" in text
     assert "tiktoken_ext.openai_public" in text
+    assert "start_trial_clock" in text
+    assert "dispatch_cli" in text

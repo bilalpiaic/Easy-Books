@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { apiBase } from "@/lib/api"
 import { LicensePlanPicker, type LicensePlanId } from "@/components/LicensePlanPicker"
+import AppLogo from "@/components/AppLogo"
 
 export type DemoTrial = {
   applies?: boolean
@@ -113,9 +114,7 @@ export function StandaloneTrialLock({ days = 15 }: { days?: number }) {
   return (
     <div className="min-h-screen bg-[#f6f3ee] font-sans flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-sm text-center">
-        <div className="inline-flex items-center justify-center w-12 h-12 bg-[#b8943f] rounded-xl mb-3 font-serif text-2xl font-bold text-black select-none">
-          M
-        </div>
+        <AppLogo size={64} className="mb-3" />
         <h1 className="font-serif text-3xl text-[#1a1814]">Easy-Books</h1>
         <div className="mt-6 bg-white/60 border border-[#1a1814]/10 rounded-2xl p-6 text-left">
           <h2 className="font-serif text-xl text-[#1a1814] mb-2">Trial ended</h2>

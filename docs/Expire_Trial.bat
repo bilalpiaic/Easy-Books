@@ -4,6 +4,8 @@ title Easy-Books - Force Expire Trial
 REM QA / staff: force-expire the standalone trial clock.
 REM Double-click from the Easy-Books docs folder. Charges
 REM %USERPROFILE%\.easy-books (or %EB_DATA_DIR%), never backend\.
+REM Desktop Setup.exe: use Expire_Trial.bat next to Easy-Books.exe instead
+REM (that copy charges %APPDATA%\easy-books-desktop via the bundled backend).
 REM Type EXPIRE to confirm. Books and source are not deleted.
 
 echo ============================================================

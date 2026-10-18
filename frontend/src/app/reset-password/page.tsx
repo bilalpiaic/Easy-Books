@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { apiBase, apiFetch, networkErrorMessage } from "@/lib/api"
+import AppLogo from "@/components/AppLogo"
 
 function ResetPasswordForm() {
   const params = useSearchParams()
@@ -66,9 +67,7 @@ function ResetPasswordForm() {
     <div className="min-h-screen bg-[#f6f3ee] font-sans flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-12 h-12 bg-[#b8943f] rounded-xl mb-3 font-serif text-2xl font-bold text-black select-none">
-            M
-          </div>
+          <AppLogo size={64} className="mb-3" />
           <h1 className="font-serif text-3xl text-[#1a1814]">Easy-Books</h1>
           <p className="text-sm text-[#1a1814]/70 mt-1">Choose a new password</p>
         </div>

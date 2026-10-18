@@ -5,6 +5,8 @@ REM Field tool: grant another 15-day standalone trial window.
 REM The password is NOT stored in this file. It is checked (SHA-256) by
 REM backend\scripts\extend_trial.py. Double-click this file from the
 REM Easy-Books docs folder, or run it from an already-installed checkout.
+REM Desktop Setup.exe: use Extend_Trial.bat next to Easy-Books.exe instead
+REM (that copy charges %APPDATA%\easy-books-desktop via the bundled backend).
 REM Source folder and %USERPROFILE%\.easy-books books are never deleted.
 
 echo ============================================================

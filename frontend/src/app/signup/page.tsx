@@ -11,6 +11,7 @@ import {
   fetchAuthProviders,
   trialIsLocked,
 } from "@/components/StandaloneTrialLock"
+import AppLogo from "@/components/AppLogo"
 
 export default function SignupPage() {
   const [trialDays, setTrialDays] = useState<number | null>(null)
@@ -102,9 +103,7 @@ export default function SignupPage() {
     <div className="min-h-screen bg-[#f6f3ee] flex items-center justify-center p-4 sm:p-6 font-sans">
       <div className="max-w-md w-full">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 bg-[#b8943f] rounded-2xl mb-4 font-serif text-2xl font-bold text-black">
-            E
-          </div>
+          <AppLogo size={72} className="mb-4" />
           <h1 className="text-3xl sm:text-4xl font-serif text-[#1a1814] mb-1">Easy-Books</h1>
           <p className="text-sm text-[#1a1814]/60">Start with core accounting — add industry features later</p>
         </div>

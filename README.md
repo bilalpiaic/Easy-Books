@@ -342,19 +342,21 @@ npm run dev
 
 The first install takes an extra ~20–30 seconds while the seeder runs; subsequent starts are fast (the seeder is guarded — skips if any user already exists, so updating an existing install is migrate-only and no demo data is added). To opt out and start with a clean slate, set `SEED_DEMO=false` before running the installer.
 
-Standalone and desktop installs start a **15-day trial** on first launch (`EB_STANDALONE`; clocked from `.demo-trial-started` in the data dir and `.easy-books-trial` in the install folder). After that window the **copy is locked**: login, signup, and the API return 403. The source folder on the PC and the books in `~/.easy-books` are **not deleted**. To grant **another 15 days**, stop the app and run the password-gated field tool:
+Standalone and desktop installs start a **15-day trial** on first launch (`EB_STANDALONE`; clocked from `.demo-trial-started` in the data dir). After that window the **copy is locked**: login, signup, and the API return 403. The source folder on the PC and the books are **not deleted**. To grant **another 15 days**, stop the app and run the password-gated field tool:
 
-- **Windows:** double-click `docs\Extend_Trial.bat` (hidden password prompt; the password is not stored in the `.bat`).
+- **Windows desktop (`Easy-Books.Setup.exe`):** `Extend_Trial.bat` in the install folder next to `Easy-Books.exe` (also Start Menu → Easy-Books). Charges `%APPDATA%\easy-books-desktop` via `easybooks-backend.exe --extend-trial`.
+- **Windows script install:** double-click `docs\Extend_Trial.bat` (charges `%USERPROFILE%\.easy-books`).
 - **macOS / Linux:** `bash docs/Extend_Trial.sh` (hidden password prompt; the password is not stored in the `.sh`).
-- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.extend_trial` (prompts, or `--password` / `EB_EXTEND_TRIAL_PASSWORD`).
+- **CLI (git checkout):** `cd backend && PYTHONPATH=. uv run python -m scripts.extend_trial` (prompts, or `--password` / `EB_EXTEND_TRIAL_PASSWORD`).
 
 Then start Easy-Books again.
 
-**QA — force-expire the trial** (staff/dev testing the lock screen; type `EXPIRE` to confirm). Charges `~/.easy-books`, never `backend/`. Does not delete books or source. A valid license file still keeps the copy unlocked:
+**QA — force-expire the trial** (staff/dev testing the lock screen; type `EXPIRE` to confirm). Does not delete books or source. A valid license file still keeps the copy unlocked:
 
-- **Windows:** double-click `docs\Expire_Trial.bat`.
+- **Windows desktop:** `Expire_Trial.bat` next to `Easy-Books.exe` (charges `%APPDATA%\easy-books-desktop`).
+- **Windows script install:** double-click `docs\Expire_Trial.bat` (charges `%USERPROFILE%\.easy-books`).
 - **macOS / Linux:** `bash docs/Expire_Trial.sh`.
-- **CLI:** `cd backend && PYTHONPATH=. uv run python -m scripts.expire_trial` (prompts, or `--yes`).
+- **CLI (git checkout):** `cd backend && PYTHONPATH=. uv run python -m scripts.expire_trial` (prompts, or `--yes`).
 
 Refresh the login page (or restart Easy-Books) to see Trial ended.
 

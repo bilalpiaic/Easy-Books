@@ -60,3 +60,11 @@ def test_seeds_when_enabled_and_empty(client, monkeypatch):
     monkeypatch.setattr("scripts.seed_demo.seed_all_demos", _stub)
     autoseed.main()
     assert calls["n"] == 1
+
+
+def test_autoseed_starts_trial_clock_before_seed_all_demos():
+    from pathlib import Path
+
+    text = Path(autoseed.__file__).read_text(encoding="utf-8")
+    assert "start_trial_clock" in text
+    assert text.index("start_trial_clock") < text.index("seed_all_demos()")

@@ -45,6 +45,18 @@ def test_trial_does_not_apply_under_pytest_by_default(monkeypatch, tmp_path):
     assert trial_info() is None
 
 
+def test_frozen_backend_defaults_to_electron_user_data(monkeypatch, tmp_path):
+    _standalone(monkeypatch, tmp_path)
+    monkeypatch.delenv("EB_DATA_DIR", raising=False)
+    appdata = tmp_path / "Roaming"
+    monkeypatch.setenv("APPDATA", str(appdata))
+    from services import standalone_trial as st
+
+    monkeypatch.setattr(st.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(st.sys, "platform", "win32")
+    assert st.books_data_dir() == appdata / "easy-books-desktop"
+
+
 def test_fresh_standalone_allows_demo_for_15_days(monkeypatch, tmp_path):
     _standalone(monkeypatch, tmp_path)
     from services import standalone_trial as st
@@ -124,13 +136,13 @@ def test_stamp_not_rewritten(monkeypatch, tmp_path):
     assert second.replace(microsecond=0) == original.replace(microsecond=0)
 
 
-def test_missing_stamp_backfills_from_sqlite_tenant(monkeypatch, tmp_path):
+def test_missing_stamp_backfills_from_recent_sqlite_tenant(monkeypatch, tmp_path):
     _standalone(monkeypatch, tmp_path)
     import sqlite3
 
     from services import standalone_trial as st
 
-    created = datetime(2026, 1, 1, 8, 0, tzinfo=timezone.utc)
+    created = datetime.now(timezone.utc) - timedelta(days=3)
     db = tmp_path / "database.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE tenant (id INTEGER PRIMARY KEY, created_at TEXT)")
@@ -140,7 +152,58 @@ def test_missing_stamp_backfills_from_sqlite_tenant(monkeypatch, tmp_path):
 
     started = st.ensure_started_at()
     assert started.replace(microsecond=0) == created.replace(microsecond=0)
-    assert st.demo_trial_expired() is True
+    assert st.demo_trial_expired() is False
+
+
+def test_historical_demo_tenant_does_not_expire_first_install(monkeypatch, tmp_path):
+    """seed_demo backdates tenant.created_at ~two years; that must not lock day 1."""
+    _standalone(monkeypatch, tmp_path)
+    import sqlite3
+
+    from services import standalone_trial as st
+
+    created = datetime.now(timezone.utc) - timedelta(days=640)
+    db = tmp_path / "database.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE tenant (id INTEGER PRIMARY KEY, created_at TEXT)")
+    con.execute("INSERT INTO tenant (created_at) VALUES (?)", (created.isoformat(),))
+    con.commit()
+    con.close()
+
+    started = st.ensure_started_at()
+    assert (datetime.now(timezone.utc) - started) < timedelta(minutes=2)
+    assert st.demo_trial_expired() is False
+    info = st.trial_info()
+    assert info is not None
+    assert info["expired"] is False
+    assert info["days_remaining"] == 15
+
+
+def test_seed_poisoned_stamp_heals_when_sqlite_is_new(monkeypatch, tmp_path):
+    """3.1.7 wrote MIN(tenant.created_at) into the stamp then latched expired."""
+    _standalone(monkeypatch, tmp_path)
+    import sqlite3
+
+    from services import standalone_trial as st
+
+    created = datetime.now(timezone.utc) - timedelta(days=640)
+    db = tmp_path / "database.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE tenant (id INTEGER PRIMARY KEY, created_at TEXT)")
+    con.execute("INSERT INTO tenant (created_at) VALUES (?)", (created.isoformat(),))
+    con.commit()
+    con.close()
+    _stamp(tmp_path / st.STAMP_NAME, created)
+    (tmp_path / st.EXPIRED_NAME).write_text("poison\n", encoding="utf-8")
+    born = datetime.now(timezone.utc) - timedelta(hours=4)
+    monkeypatch.setattr(st, "_sqlite_created_at", lambda: born)
+
+    assert st.demo_trial_expired() is False
+    info = st.trial_info()
+    assert info is not None
+    assert info["expired"] is False
+    assert info["days_remaining"] == 15
+    assert not (tmp_path / st.EXPIRED_NAME).is_file()
 
 
 def test_future_stamp_does_not_extend_trial(monkeypatch, tmp_path):
