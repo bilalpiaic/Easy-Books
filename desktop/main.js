@@ -50,6 +50,9 @@ function sidecarEnv(extra) {
   env.PYTHONNOUSERSITE = "1"
   env.PYTHONUNBUFFERED = "1"
   env.PYTHONDONTWRITEBYTECODE = "1"
+  // Frozen Python on Windows defaults to cp1252; unicode in a print() kills the exe.
+  env.PYTHONIOENCODING = "utf-8"
+  env.PYTHONUTF8 = "1"
   return env
 }
 

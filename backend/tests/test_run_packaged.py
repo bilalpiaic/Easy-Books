@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 
-from run_packaged import backup_db, write_last_version
+from run_packaged import backup_db, write_last_version, _configure_windows_stdio
 
 
 def test_backup_skipped_when_no_db(tmp_path):
@@ -68,3 +68,23 @@ def test_app_version_fallback_when_no_version_file(monkeypatch, tmp_path):
     import run_packaged
     monkeypatch.setattr(run_packaged, "_bundle_dir", lambda: tmp_path)
     assert run_packaged._app_version() == "dev"
+
+
+def test_run_packaged_print_statements_are_cp1252_safe():
+    """Windows desktop spawn uses cp1252; a '→' in print() exits the frozen exe."""
+    text = Path(__file__).resolve().parents[1].joinpath("run_packaged.py").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("print(") or stripped.startswith("print ("):
+            stripped.encode("cp1252")
+
+
+def test_configure_windows_stdio_allows_arrow_on_cp1252(monkeypatch):
+    import io
+    import sys
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True))
+    _configure_windows_stdio()
+    print("Backed up DB \u2192 x", flush=True)
+    sys.stdout.buffer.seek(0)
+    assert b"Backed up DB" in sys.stdout.buffer.getvalue()

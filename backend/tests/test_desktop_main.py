@@ -15,6 +15,8 @@ def test_desktop_main_drains_stdout_and_stderr():
     assert "child.stderr" in text
     assert "PYTHONHOME" in text
     assert "PYTHONUNBUFFERED" in text
+    assert "PYTHONIOENCODING" in text
+    assert "PYTHONUTF8" in text
     assert "sidecar.log" in text
     assert "windowsHide" in text
     assert "failDetail" in text

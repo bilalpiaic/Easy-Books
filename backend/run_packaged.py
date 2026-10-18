@@ -10,6 +10,35 @@ import sys
 from pathlib import Path
 
 
+def _configure_windows_stdio() -> None:
+    """Windows consoles default to cp1252. A single '→' in print() crashes the
+    frozen exe (UnicodeEncodeError) before uvicorn binds — the desktop shell
+    then reports 'backend exited before it was ready (code 1)'.
+    """
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    os.environ.setdefault("PYTHONUTF8", "1")
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+            continue
+        except (AttributeError, OSError, ValueError):
+            pass
+        buf = getattr(stream, "buffer", None)
+        if buf is None:
+            continue
+        try:
+            import io
+            wrapped = io.TextIOWrapper(
+                buf, encoding="utf-8", errors="replace", line_buffering=True
+            )
+            setattr(sys, name, wrapped)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def _bundle_dir() -> Path:
     # PyInstaller sets sys._MEIPASS to the unpacked bundle; else the source dir.
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -59,6 +88,7 @@ def migrate() -> None:
 
 
 def main() -> None:
+    _configure_windows_stdio()
     os.environ.setdefault("APP_ENV", "local")
     os.environ.setdefault("EB_STANDALONE", "true")  # 15-day demo-login trial
     os.environ.setdefault("SEED_DEMO", "true")  # auto-load demo on first install; SEED_DEMO=false for clean
@@ -71,7 +101,7 @@ def main() -> None:
 
     backup_path = backup_db(_db_path, _data_dir, _version)
     if backup_path:
-        print(f"[migrate] Backed up DB → {backup_path}", flush=True)
+        print(f"[migrate] Backed up DB -> {backup_path}", flush=True)
 
     try:
         migrate()
