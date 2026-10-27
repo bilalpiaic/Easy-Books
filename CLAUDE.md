@@ -4,12 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Easy-Books** is a SaaS double-entry bookkeeping application for SMEs. It is a **monorepo with two parallel implementations**:
+**Easy-Books** is a SaaS double-entry bookkeeping application for SMEs. It is a monorepo built on:
 
-- **Modern Stack (Primary):** `frontend/` (Next.js 16 / React 19 / TypeScript) + `backend/` (FastAPI / Python 3.11+)
-- **Legacy Stack (Reference only):** `server.js` (Express) + `public/` (Vanilla JS)
+- `frontend/` (Next.js 16 / React 19 / TypeScript) + `backend/` (FastAPI / Python 3.11+)
 
-Focus development on the modern stack unless explicitly working on the legacy reference implementation.
+(The earlier Express + vanilla-JS prototype at the repo root has been removed; it remains in git history.)
 
 ---
 

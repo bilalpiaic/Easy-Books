@@ -97,9 +97,7 @@ Five business models are supported, each with a tailored Chart of Accounts and a
 │           ├── api.ts                # apiFetch — auto-injects Bearer token
 │           ├── utils.ts              # fmtDate(str)→"dd-mm-yy", fmtDateJs(date)→"dd-mm-yy" — use for ALL date display
 │           └── hubConfigs.ts         # HubConfig objects driving the 4 hub pages
-├── dev.sh                   # Start both servers; auto-seeds demo data; handles WSL2 node/npm
-├── public/                  # Legacy Express/vanilla JS reference (do not touch)
-└── server.js                # Legacy Express backend (do not touch)
+└── dev.sh                   # Start both servers; auto-seeds demo data; handles WSL2 node/npm
 ```
 
 ---

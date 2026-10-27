@@ -561,7 +561,7 @@ The in-app **User Guide** (`/guide`) and **Workflow** (`/workflow`) pages provid
 
 ## Legacy reference
 
-The repo root also contains a legacy Express + vanilla-JS implementation (`server.js` + `public/`). This is a reference-only snapshot and is not actively developed. All feature work happens in the modern `backend/` (FastAPI) + `frontend/` (Next.js) stack.
+An earlier Express + vanilla-JS prototype (`server.js`, `db.js`, `public/`) used to live at the repo root. It was removed in the repo-root cleanup; recover it from git history if needed. All feature work happens in `backend/` (FastAPI) + `frontend/` (Next.js).
 
 ---
 
