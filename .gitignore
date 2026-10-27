@@ -10,8 +10,12 @@ __pycache__/
 *.pyc
 *.pyo
 .env
+# Root SQLite file from the removed legacy prototype
+/database.db
 
 # Node
+# Root-level node_modules was committed by the legacy Express prototype; ignore everywhere.
+node_modules/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
