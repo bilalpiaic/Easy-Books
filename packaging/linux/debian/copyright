@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Easy-Books
+Source: https://github.com/bilalpiaic/Easy-Books
+
+Files: *
+Copyright: Easy-Books
+License: ISC
+ The Easy-Books application is distributed for local installation.
+ See the project repository for terms.

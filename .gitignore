@@ -52,8 +52,11 @@ backend/.secret.key
 # Desktop packaging (Phase 2) — build artifacts
 backend/build/
 backend/dist/
+backend/VERSION
 desktop/resources/
 desktop/dist/
+# Debian/Linux terminal release (packaging/linux/build-release.sh)
+/dist/
 desktop/node_modules/
 mobile/node_modules/
 mobile/android/.gradle/

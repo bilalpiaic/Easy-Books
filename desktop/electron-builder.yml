@@ -2,7 +2,20 @@ appId: app.easybooks.desktop
 productName: Easy-Books
 directories: { output: dist, buildResources: build }
 # Easy-Books brushed-gold EB mark (build/icon.png 1024²). electron-builder builds .ico/.icns.
-files: ["main.js", "preload.js", "package.json", "build/icon.png"]
+# An explicit `files` list replaces the default, which includes production
+# node_modules. electron-updater must ship inside the asar or Easy-Books.exe
+# crashes on startup at require("electron-updater"). Dev-only Electron tooling
+# stays out of the installer.
+files:
+  - main.js
+  - preload.js
+  - package.json
+  - build/icon.png
+  - node_modules/**/*
+  - "!node_modules/electron/**"
+  - "!node_modules/electron-builder/**"
+  - "!node_modules/app-builder-bin/**"
+  - "!node_modules/.bin/**"
 extraResources:
   - { from: resources/backend,  to: backend }
   - { from: resources/frontend, to: frontend }
@@ -17,7 +30,11 @@ extraFiles:
   - { from: build/Deactivate_License.bat, to: Deactivate_License.bat }
 win:
   icon: build/icon.png
+  # NSIS Setup.exe is the Windows release. Build it on Windows
+  # (desktop/build-all.ps1 or the tag workflow). Cross-compiling the
+  # PyInstaller sidecar from Linux does not produce this exe.
   target: [{ target: nsis, arch: [x64] }]
+  artifactName: "Easy-Books-Setup-${version}.${ext}"
 nsis:
   oneClick: false
   perMachine: false

@@ -27,14 +27,21 @@ echo "App version: $APP_VERSION"
 cp -r "$ROOT/backend/dist/easybooks-backend" "$RES/backend"
 # Stop any running Easy-Books instance first — its frontend server (port 3000)
 # keeps frontend/.next/standalone open, so `next build` fails with EBUSY.
+# lsof is optional: Debian build hosts often only have ss/fuser.
 for port in 8000 3000; do
-  pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
-  [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  if command -v lsof >/dev/null 2>&1; then
+    pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  elif command -v fuser >/dev/null 2>&1; then
+    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+  fi
 done
 rm -rf "$ROOT/frontend/.next/standalone"
 
-# Frontend standalone
-( cd "$ROOT/frontend" && npm install && NEXT_PUBLIC_APP_VERSION="$APP_VERSION" npx next build )
+# Frontend standalone. npm ci matches the committed lockfile so a release
+# build does not rewrite it (that drift blocks the next git pull on Debian).
+( cd "$ROOT/frontend" && npm ci && NEXT_PUBLIC_APP_VERSION="$APP_VERSION" npx next build )
 cp -r "$ROOT/frontend/.next/static"  "$ROOT/frontend/.next/standalone/.next/static"
 cp -r "$ROOT/frontend/public"        "$ROOT/frontend/.next/standalone/public"
 mkdir -p "$RES/frontend"; cp -r "$ROOT/frontend/.next/standalone/." "$RES/frontend/"

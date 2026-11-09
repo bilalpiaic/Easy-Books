@@ -8,7 +8,7 @@
 #                 (fast — for a main.js / electron-builder.yml-only change). Skips
 #                 the ~minutes-long PyInstaller backend + Next.js rebuild.
 #
-# Produces:  desktop\dist\Easy-Books Setup <version>.exe  (and dist\win-unpacked\)
+# Produces:  desktop\dist\Easy-Books-Setup-<version>.exe  (and dist\win-unpacked\)
 #
 # Prereqs (present after running install-and-run.bat): uv (+Python) and Node —
 # this script finds Node itself (system → portable .\.node → download), so you do
@@ -62,15 +62,19 @@ Write-Host "`n[2/3] Installing desktop (Electron) dependencies..." -ForegroundCo
 npm install
 
 # --- 3/3  Package (and optionally publish) the installer ----------------------
+# Always pass --win nsis so a macOS notarize block in electron-builder.yml
+# cannot pull this build off the Windows installer.
 if ($Publish) {
   if (-not $env:GH_TOKEN) {
     throw "Set GH_TOKEN before -Publish, e.g.  `$env:GH_TOKEN = (gh auth token)"
   }
-  Write-Host "`n[3/3] Building + PUBLISHING to GitHub Releases (electron-builder --publish always)..." -ForegroundColor Yellow
-  npx electron-builder --config electron-builder.yml --publish always
+  Write-Host "`n[3/3] Building + PUBLISHING the NSIS installer..." -ForegroundColor Yellow
+  npx electron-builder --win nsis --x64 --config electron-builder.yml --publish always
+  if ($LASTEXITCODE -ne 0) { throw "electron-builder failed" }
 } else {
-  Write-Host "`n[3/3] Building the installer (electron-builder)..." -ForegroundColor Yellow
-  npm run dist
+  Write-Host "`n[3/3] Building the NSIS installer (electron-builder --win nsis)..." -ForegroundColor Yellow
+  npm run dist:win
+  if ($LASTEXITCODE -ne 0) { throw "electron-builder failed" }
 }
 
 Write-Host "`nDone. Output in $Root\dist:" -ForegroundColor Green

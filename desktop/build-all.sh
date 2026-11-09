@@ -1,20 +1,39 @@
 #!/usr/bin/env bash
-# Build the Easy-Books desktop installer on macOS or Linux.
+# Build a desktop release.
+#
+#   Linux:  Debian/Linux terminal package (.deb + .tar.gz) via
+#           packaging/linux/build-release.sh. Not an Electron AppImage.
+#   macOS:  Electron .dmg (signing needs APPLE_ID / Developer ID).
+#
+# Windows NSIS is desktop/build-all.ps1 (the PyInstaller sidecar is OS-specific).
 #
 # Usage:  ./desktop/build-all.sh                  (full build)
 #         ./desktop/build-all.sh --skip-staging   (fast repackage; reuse resources)
-#
-# Finds Node itself (system -> portable ./.node -> download), so npm need not be
-# on your PATH. macOS signing/notarization needs APPLE_ID/.../Developer ID cert.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
 REPO_ROOT="$(cd .. && pwd)"
 SKIP_STAGING=0; PUBLISH=0
+EXTRA=()
 for a in "$@"; do
-  [ "$a" = "--skip-staging" ] && SKIP_STAGING=1
-  [ "$a" = "--publish" ] && PUBLISH=1
+  case "$a" in
+    --skip-staging) SKIP_STAGING=1 ;;
+    --publish) PUBLISH=1 ;;
+    --dry-run) EXTRA+=(--dry-run) ;;
+    *) echo "Unknown argument: $a" >&2; exit 1 ;;
+  esac
 done
+
+# Linux terminal release uses the same staged resources, then dpkg-deb.
+if [ "$(uname -s)" = "Linux" ]; then
+  args=()
+  [ "$SKIP_STAGING" -eq 1 ] && args+=(--skip-staging)
+  if [ "$PUBLISH" -eq 1 ]; then
+    echo "NOTE: the .deb and tarball are uploaded by the tag release workflow, not electron-builder --publish."
+  fi
+  bash "$REPO_ROOT/packaging/linux/build-release.sh" "${args[@]}" "${EXTRA[@]}"
+  exit 0
+fi
 
 # Ensure Node/npm on PATH (system -> portable ./.node -> download).
 if ! command -v npm >/dev/null 2>&1; then
@@ -49,12 +68,12 @@ npm install
 
 if [ "$PUBLISH" -eq 1 ]; then
   [ -n "${GH_TOKEN:-}" ] || { echo "ERROR: set GH_TOKEN before --publish (e.g. export GH_TOKEN=\$(gh auth token))"; exit 1; }
-  echo "[3/3] Building + PUBLISHING to GitHub Releases (electron-builder --publish always)..."
-  npx electron-builder --config electron-builder.yml --publish always
+  echo "[3/3] Building + PUBLISHING the macOS disk image..."
+  npx electron-builder --mac dmg --config electron-builder.yml --publish always
 else
-  echo "[3/3] Building the installer (electron-builder)..."
-  npm run dist
+  echo "[3/3] Building the macOS disk image (electron-builder --mac dmg)..."
+  npm run dist:mac
 fi
 
 echo "Done. Output in $ROOT/dist:"
-ls -1 "$ROOT/dist" 2>/dev/null | grep -E '\.(dmg|AppImage|deb)$' || true
+ls -1 "$ROOT/dist" 2>/dev/null | grep -E '\.dmg$' || true

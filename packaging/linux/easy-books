@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# Easy-Books terminal launcher (Debian package and Linux tarball).
+#
+#   easy-books                 start the API + UI and stay in the foreground
+#   easy-books stop            stop the servers this launcher started
+#   easy-books status
+#   easy-books --version
+#   easy-books activate-license | deactivate-license | extend-trial | expire-trial
+#
+# Books live in $EB_DATA_DIR (default ~/.easy-books). The 15-day standalone
+# trial is unchanged: EB_STANDALONE=true, same as install-and-run.sh.
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  _dir="$(cd "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  case "$SOURCE" in
+    /*) ;;
+    *) SOURCE="$_dir/$SOURCE" ;;
+  esac
+done
+SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+
+log() { printf '%s\n' "$*"; }
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+data_dir() {
+  printf '%s\n' "${EB_DATA_DIR:-${HOME:-/tmp}/.easy-books}"
+}
+
+resolve_root() {
+  if [ -n "${EB_RELEASE_ROOT:-}" ]; then
+    (cd "$EB_RELEASE_ROOT" && pwd)
+    return
+  fi
+  if [ -e "$SCRIPT_DIR/backend/easybooks-backend" ]; then
+    printf '%s\n' "$SCRIPT_DIR"
+    return
+  fi
+  if [ -e /opt/easy-books/backend/easybooks-backend ]; then
+    printf '%s\n' /opt/easy-books
+    return
+  fi
+  printf '%s\n' ""
+}
+
+ROOT="$(resolve_root)"
+BACKEND=""
+NODE_BIN=""
+FRONTEND=""
+if [ -n "$ROOT" ]; then
+  BACKEND="$ROOT/backend/easybooks-backend"
+  NODE_BIN="$ROOT/node/bin/node"
+  FRONTEND="$ROOT/frontend/server.js"
+fi
+
+print_layout() {
+  [ -n "$ROOT" ] || die "Easy-Books payload not found. Install the .deb or extract the tarball and run ./easy-books from inside it."
+  [ -e "$BACKEND" ] || die "Backend not found: $BACKEND"
+  [ -e "$NODE_BIN" ] || die "Node runtime not found: $NODE_BIN"
+  [ -f "$FRONTEND" ] || die "Frontend server not found: $FRONTEND"
+  printf 'root=%s\n' "$ROOT"
+  printf 'backend=%s\n' "$BACKEND"
+  printf 'node=%s\n' "$NODE_BIN"
+  printf 'frontend=%s\n' "$FRONTEND"
+  printf 'data=%s\n' "$(data_dir)"
+}
+
+print_version() {
+  [ -n "$ROOT" ] || die "Easy-Books payload not found."
+  if [ -f "$ROOT/VERSION" ]; then
+    tr -d '[:space:]' < "$ROOT/VERSION"
+    printf '\n'
+    return
+  fi
+  die "VERSION file missing in $ROOT"
+}
+
+usage() {
+  cat <<'EOF'
+Usage: easy-books [start|stop|status|--version|--print-layout|activate-license|deactivate-license|extend-trial|expire-trial]
+
+  start                 Start Easy-Books and wait (Ctrl+C stops). Default.
+  stop                  Stop servers previously started by easy-books.
+  status                Show whether those servers are running.
+  --version             Print the packaged version.
+  --print-layout        Print payload paths and exit.
+  activate-license      Pass through to the bundled backend field tool.
+  deactivate-license
+  extend-trial
+  expire-trial
+
+Environment:
+  EB_DATA_DIR           Books folder (default: ~/.easy-books)
+  EB_RELEASE_ROOT       Payload directory (tests and unpacked trees)
+  EB_NO_BROWSER=1       Do not open a browser even when a display is set
+  SEED_DEMO=false       Skip first-run demo companies
+EOF
+}
+
+export_runtime_env() {
+  export EB_DATA_DIR="$(data_dir)"
+  export SEED_DEMO="${SEED_DEMO:-true}"
+  export APP_ENV="${APP_ENV:-local}"
+  export EB_STANDALONE="${EB_STANDALONE:-true}"
+  export FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}"
+  export LITELLM_LOCAL_MODEL_COST_MAP="${LITELLM_LOCAL_MODEL_COST_MAP:-true}"
+  unset PYTHONPATH PYTHONHOME PYTHONEXECUTABLE VIRTUAL_ENV || true
+  export PYTHONNOUSERSITE=1
+  export PYTHONUNBUFFERED=1
+  export PYTHONDONTWRITEBYTECODE=1
+  export PYTHONIOENCODING=utf-8
+  export PYTHONUTF8=1
+}
+
+run_field_tool() {
+  [ -n "$ROOT" ] && [ -x "$BACKEND" ] || die "Backend not found: ${BACKEND:-<unset>}"
+  export_runtime_env
+  mkdir -p "$EB_DATA_DIR"
+  # argv[1] is the flag the frozen backend's dispatch_cli already understands.
+  exec "$BACKEND" "$@"
+}
+
+stop_pidfile() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  local pid
+  pid="$(cat "$f" 2>/dev/null || true)"
+  if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    local _
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$f"
+}
+
+cmd_stop() {
+  local run
+  run="$(data_dir)/.run"
+  stop_pidfile "$run/backend.pid"
+  stop_pidfile "$run/frontend.pid"
+  log "Stopped Easy-Books (data folder left in place: $(data_dir))"
+}
+
+cmd_status() {
+  local run name pid
+  run="$(data_dir)/.run"
+  for name in backend frontend; do
+    pid=""
+    if [ -f "$run/${name}.pid" ]; then
+      pid="$(cat "$run/${name}.pid" 2>/dev/null || true)"
+    fi
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      log "$name running pid=$pid"
+    else
+      log "$name stopped"
+    fi
+  done
+}
+
+api_ready() {
+  "$NODE_BIN" -e 'fetch("http://127.0.0.1:8000/api/version").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' \
+    >/dev/null 2>&1
+}
+
+maybe_open_browser() {
+  [ "${EB_NO_BROWSER:-}" = "1" ] && return 0
+  [ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ] || return 0
+  if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "http://127.0.0.1:3000/login" >/dev/null 2>&1 || true
+  fi
+}
+
+cmd_start() {
+  print_layout >/dev/null
+  [ -x "$BACKEND" ] || die "Backend is not executable: $BACKEND"
+  [ -x "$NODE_BIN" ] || die "Node runtime is not executable: $NODE_BIN"
+  export_runtime_env
+  mkdir -p "$EB_DATA_DIR/logs" "$EB_DATA_DIR/.run"
+  local run="$EB_DATA_DIR/.run"
+  stop_pidfile "$run/backend.pid"
+  stop_pidfile "$run/frontend.pid"
+
+  log "Starting Easy-Books — data folder: $EB_DATA_DIR"
+  (
+    cd "$ROOT/backend"
+    exec "$BACKEND"
+  ) >>"$EB_DATA_DIR/logs/backend.log" 2>&1 &
+  BACK=$!
+  echo "$BACK" > "$run/backend.pid"
+
+  (
+    cd "$ROOT/frontend"
+    export PORT=3000
+    export HOSTNAME=127.0.0.1
+    exec "$NODE_BIN" "$FRONTEND"
+  ) >>"$EB_DATA_DIR/logs/frontend.log" 2>&1 &
+  FRONT=$!
+  echo "$FRONT" > "$run/frontend.pid"
+
+  cleanup() {
+    stop_pidfile "$run/backend.pid"
+    stop_pidfile "$run/frontend.pid"
+  }
+  trap cleanup EXIT INT TERM
+
+  log "Waiting for the API (first launch can take a few minutes while demo data loads)…"
+  local i ready=0
+  for i in $(seq 1 600); do
+    if api_ready; then
+      ready=1
+      break
+    fi
+    if ! kill -0 "$BACK" 2>/dev/null; then
+      break
+    fi
+    if [ $((i % 15)) -eq 0 ]; then
+      log "  still starting… (${i}s)"
+    fi
+    sleep 1
+  done
+  if [ "$ready" != "1" ]; then
+    echo "Backend did not become ready on http://127.0.0.1:8000." >&2
+    echo "Last lines of $EB_DATA_DIR/logs/backend.log:" >&2
+    tail -n 40 "$EB_DATA_DIR/logs/backend.log" >&2 || true
+    exit 1
+  fi
+  log "Easy-Books is running at  http://127.0.0.1:3000   (press Ctrl+C to stop)"
+  maybe_open_browser
+  set +e
+  wait -n "$BACK" "$FRONT"
+  local code=$?
+  set -e
+  echo "A server exited (status $code). Stopping Easy-Books." >&2
+  exit "$code"
+}
+
+CMD="${1:-start}"
+case "$CMD" in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  --version|-V) print_version ;;
+  --print-layout) print_layout ;;
+  --help|-h) usage ;;
+  activate-license|--activate-license)
+    shift
+    run_field_tool --activate-license "$@"
+    ;;
+  deactivate-license|--deactivate-license)
+    shift
+    run_field_tool --deactivate-license "$@"
+    ;;
+  extend-trial|--extend-trial)
+    shift
+    run_field_tool --extend-trial "$@"
+    ;;
+  expire-trial|--expire-trial)
+    shift
+    run_field_tool --expire-trial "$@"
+    ;;
+  *)
+    usage >&2
+    die "Unknown command: $CMD"
+    ;;
+esac
