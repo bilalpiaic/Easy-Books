@@ -175,26 +175,133 @@ listener_pids() {
   fi
 }
 
+exe_for_pid() {
+  local exe
+  exe="$(readlink "/proc/${1}/exe" 2>/dev/null || true)"
+  exe="${exe% (deleted)}"
+  printf '%s\n' "$exe"
+}
+
+# Still our sidecar (alive, and the executable has not been recycled).
+pid_still_ours() {
+  local pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  our_sidecar_exe "$(exe_for_pid "$pid")"
+}
+
+port_clear_of_ours() {
+  local port="$1"
+  local pid exe
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    exe="$(exe_for_pid "$pid")"
+    if our_sidecar_exe "$exe"; then
+      return 1
+    fi
+  done < <(listener_pids "$port")
+  return 0
+}
+
+pids_not_ours() {
+  local pid
+  for pid in "$@"; do
+    [ -n "$pid" ] || continue
+    if pid_still_ours "$pid"; then
+      return 1
+    fi
+  done
+  return 0
+}
+
+# Bounded wait until the signaled sidecars are gone and this port has no
+# Easy-Books listener. 0.2s steps; the caller picks the tick count.
+wait_ours_and_port() {
+  local port="$1"
+  local tries="$2"
+  shift 2
+  local i
+  for i in $(seq 1 "$tries"); do
+    if pids_not_ours "$@" && port_clear_of_ours "$port"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  pids_not_ours "$@" && port_clear_of_ours "$port"
+}
+
+# After the grace wait: SIGKILL only pids that are still our sidecar.
+# Prints "kill <pid>" or "gone <pid>". A recycled pid is "gone".
+reap_decision() {
+  local pid
+  for pid in "$@"; do
+    [ -n "$pid" ] || continue
+    if pid_still_ours "$pid"; then
+      printf 'kill %s\n' "$pid"
+    else
+      printf 'gone %s\n' "$pid"
+    fi
+  done
+}
+
 # Stop leftover Easy-Books listeners so a crashed run cannot hold
-# 127.0.0.1:8000 / :3000. Leave every other listener alone.
-# Returns 1 when a non-Easy-Books process is still listening.
+# 127.0.0.1:8000 / :3000. SIGTERM, wait, then SIGKILL our own sidecars
+# only, and wait again so the socket and SQLite lock are released before
+# the new processes start. Never signal any other listener.
+# Returns 1 when a foreign process is still listening, 2 when our sidecar
+# did not release the port.
 free_our_listeners() {
   local port="$1"
-  local pid exe foreign=0
+  local pid exe line action stuck_pid
+  local -a ours=()
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
     [ "$pid" = "$$" ] && continue
-    exe="$(readlink "/proc/${pid}/exe" 2>/dev/null || true)"
-    exe="${exe% (deleted)}"
+    exe="$(exe_for_pid "$pid")"
     if our_sidecar_exe "$exe"; then
+      ours+=("$pid")
       log "Stopping stale Easy-Books listener pid=${pid} on port ${port}: ${exe}"
-      kill "$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
+    else
+      log "Port ${port} is in use by pid ${pid} (${exe:-unknown}). Not stopping it."
+    fi
+  done < <(listener_pids "$port")
+
+  if [ "${#ours[@]}" -gt 0 ]; then
+    # 10 * 0.2s, then SIGKILL, then another 10 * 0.2s.
+    if ! wait_ours_and_port "$port" 10 "${ours[@]}"; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        action="${line%% *}"
+        stuck_pid="${line#* }"
+        if [ "$action" = "kill" ]; then
+          log "Easy-Books listener pid=${stuck_pid} on port ${port} did not exit; sending SIGKILL"
+          kill -KILL "$stuck_pid" 2>/dev/null || true
+        fi
+      done <<EOF
+$(reap_decision "${ours[@]}")
+EOF
+      wait_ours_and_port "$port" 10 "${ours[@]}" || true
+    fi
+  fi
+
+  local foreign=0 still=0
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    exe="$(exe_for_pid "$pid")"
+    if our_sidecar_exe "$exe"; then
+      still=1
     else
       foreign=1
       log "Port ${port} is in use by pid ${pid} (${exe:-unknown}). Not stopping it."
     fi
   done < <(listener_pids "$port")
-  [ "$foreign" -eq 0 ]
+  if [ "$foreign" -eq 1 ]; then
+    return 1
+  fi
+  if [ "$still" -eq 1 ]; then
+    return 2
+  fi
+  return 0
 }
 
 stop_pidfile() {
@@ -263,10 +370,26 @@ cmd_start() {
   stop_pidfile "$run/backend.pid"
   stop_pidfile "$run/frontend.pid"
   blocked=""
-  free_our_listeners 8000 || blocked="${blocked} 8000"
-  free_our_listeners 3000 || blocked="${blocked} 3000"
+  stuck=""
+  rc=0
+  free_our_listeners 8000 || rc=$?
+  case "$rc" in
+    0) ;;
+    1) blocked="${blocked} 8000" ;;
+    *) stuck="${stuck} 8000" ;;
+  esac
+  rc=0
+  free_our_listeners 3000 || rc=$?
+  case "$rc" in
+    0) ;;
+    1) blocked="${blocked} 3000" ;;
+    *) stuck="${stuck} 3000" ;;
+  esac
   if [ -n "$blocked" ]; then
     die "Port${blocked} is already in use by another program. Easy-Books only stops its own listeners."
+  fi
+  if [ -n "$stuck" ]; then
+    die "Easy-Books did not release port${stuck}. Wait a moment and try again."
   fi
 
   log "Starting Easy-Books — data folder: $EB_DATA_DIR"

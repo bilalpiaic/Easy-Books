@@ -215,6 +215,10 @@ def test_launcher_pins_backend_port_and_clears_listen_ports():
     assert "ss -lptn" in text
     assert "fuser -k" not in text
     assert "lsof -ti" not in text
+    assert "kill -TERM" in text
+    assert "kill -KILL" in text
+    assert "wait_ours_and_port" in text
+    assert "did not release port" in start
 
 
 def test_sidecar_exe_selection_skips_unrelated_processes():
@@ -246,6 +250,25 @@ check "" empty
         "leave lookalike",
         "leave empty",
     ]
+
+
+def test_reap_decision_kills_only_sidecars_still_ours():
+    """SIGKILL is chosen only for a pid that is still our sidecar, without a live port."""
+    text = LAUNCHER.read_text(encoding="utf-8")
+    body = "reap_decision()" + text.split("reap_decision()", 1)[1].split("\n# Stop leftover", 1)[0]
+    script = f"""
+set -euo pipefail
+pid_still_ours() {{
+  case "$1" in
+    42) return 0 ;;
+    *) return 1 ;;
+  esac
+}}
+{body}
+reap_decision 42 99
+"""
+    out = _run(["bash", "-c", script]).stdout.splitlines()
+    assert out == ["kill 42", "gone 99"]
 
 
 def test_launcher_port_pin_beats_ambient_port(tmp_path):
