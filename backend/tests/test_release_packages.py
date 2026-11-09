@@ -97,6 +97,66 @@ def test_stub_deb_and_tarball_are_installable_layouts(tmp_path):
     assert "127.0.0.1:3000" in readme
 
 
+def _payload(tmp_path: Path) -> Path:
+    payload = tmp_path / "payload"
+    (payload / "backend").mkdir(parents=True)
+    (payload / "node" / "bin").mkdir(parents=True)
+    (payload / "frontend").mkdir()
+    (payload / "backend" / "easybooks-backend").write_text("#!/bin/sh\n", encoding="utf-8")
+    (payload / "node" / "bin" / "node").write_text("#!/bin/sh\n", encoding="utf-8")
+    (payload / "frontend" / "server.js").write_text("// stub\n", encoding="utf-8")
+    return payload
+
+
+def test_data_dir_refuses_shared_tmp_without_home(tmp_path):
+    payload = _payload(tmp_path)
+    base = {k: v for k, v in os.environ.items() if k not in ("HOME", "EB_DATA_DIR")}
+    base["EB_RELEASE_ROOT"] = str(payload)
+    for home in (None, ""):
+        env = dict(base)
+        if home is not None:
+            env["HOME"] = home
+        proc = subprocess.run(
+            [str(LAUNCHER), "--print-layout"],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        combined = proc.stdout + proc.stderr
+        assert proc.returncode != 0
+        assert "/tmp/.easy-books" not in combined
+        assert "EB_DATA_DIR" in combined
+        assert "shared temporary folder" in combined
+
+
+def test_data_dir_uses_home_when_it_is_a_directory(tmp_path):
+    payload = _payload(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "EB_DATA_DIR"}
+    env["HOME"] = str(home)
+    env["EB_RELEASE_ROOT"] = str(payload)
+    out = _run([str(LAUNCHER), "--print-layout"], env=env).stdout
+    assert f"data={home}/.easy-books" in out
+
+
+def test_data_dir_refuses_home_that_is_not_a_directory(tmp_path):
+    payload = _payload(tmp_path)
+    fake_home = tmp_path / "not-a-directory"
+    fake_home.write_text("x", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "EB_DATA_DIR"}
+    env["HOME"] = str(fake_home)
+    env["EB_RELEASE_ROOT"] = str(payload)
+    proc = subprocess.run(
+        [str(LAUNCHER), "--print-layout"],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    assert proc.returncode != 0
+    assert "/tmp/.easy-books" not in (proc.stdout + proc.stderr)
+
+
 def test_launcher_refuses_a_missing_payload(tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()

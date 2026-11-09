@@ -25,8 +25,21 @@ SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
 log() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
+# Books live in EB_DATA_DIR, or in ~/.easy-books when HOME is a real
+# directory. Never fall back to a shared /tmp path: another user on the
+# host can pre-create that directory and swap the SQLite file, signing key,
+# or pidfiles.
 data_dir() {
-  printf '%s\n' "${EB_DATA_DIR:-${HOME:-/tmp}/.easy-books}"
+  if [ -n "${EB_DATA_DIR:-}" ]; then
+    printf '%s\n' "$EB_DATA_DIR"
+    return 0
+  fi
+  if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+    printf '%s\n' "$HOME/.easy-books"
+    return 0
+  fi
+  echo "Set EB_DATA_DIR, or set HOME to a real directory. Refusing to store books in a shared temporary folder." >&2
+  return 1
 }
 
 resolve_root() {
@@ -64,7 +77,9 @@ print_layout() {
   printf 'backend=%s\n' "$BACKEND"
   printf 'node=%s\n' "$NODE_BIN"
   printf 'frontend=%s\n' "$FRONTEND"
-  printf 'data=%s\n' "$(data_dir)"
+  local dir
+  dir="$(data_dir)" || exit 1
+  printf 'data=%s\n' "$dir"
 }
 
 print_version() {
@@ -92,7 +107,7 @@ Usage: easy-books [start|stop|status|--version|--print-layout|activate-license|d
   expire-trial
 
 Environment:
-  EB_DATA_DIR           Books folder (default: ~/.easy-books)
+  EB_DATA_DIR           Books folder (default: ~/.easy-books when HOME is a real directory)
   EB_RELEASE_ROOT       Payload directory (tests and unpacked trees)
   EB_NO_BROWSER=1       Do not open a browser even when a display is set
   SEED_DEMO=false       Skip first-run demo companies
@@ -100,7 +115,9 @@ EOF
 }
 
 export_runtime_env() {
-  export EB_DATA_DIR="$(data_dir)"
+  local dir
+  dir="$(data_dir)" || exit 1
+  export EB_DATA_DIR="$dir"
   export SEED_DEMO="${SEED_DEMO:-true}"
   export APP_ENV="${APP_ENV:-local}"
   export EB_STANDALONE="${EB_STANDALONE:-true}"
@@ -198,16 +215,18 @@ stop_pidfile() {
 }
 
 cmd_stop() {
-  local run
-  run="$(data_dir)/.run"
+  local run dir
+  dir="$(data_dir)" || exit 1
+  run="$dir/.run"
   stop_pidfile "$run/backend.pid"
   stop_pidfile "$run/frontend.pid"
-  log "Stopped Easy-Books (data folder left in place: $(data_dir))"
+  log "Stopped Easy-Books (data folder left in place: $dir)"
 }
 
 cmd_status() {
-  local run name pid
-  run="$(data_dir)/.run"
+  local run name pid dir
+  dir="$(data_dir)" || exit 1
+  run="$dir/.run"
   for name in backend frontend; do
     pid=""
     if [ -f "$run/${name}.pid" ]; then
