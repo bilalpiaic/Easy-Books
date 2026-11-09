@@ -106,6 +106,10 @@ export_runtime_env() {
   export EB_STANDALONE="${EB_STANDALONE:-true}"
   export FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}"
   export LITELLM_LOCAL_MODEL_COST_MAP="${LITELLM_LOCAL_MODEL_COST_MAP:-true}"
+  # Frozen backend binds os.environ["PORT"] (run_packaged.py). The health
+  # check below is 127.0.0.1:8000, same pin as the Electron sidecar. An
+  # ambient PORT must not move the API. The UI subshell sets PORT=3000.
+  export PORT=8000
   unset PYTHONPATH PYTHONHOME PYTHONEXECUTABLE VIRTUAL_ENV || true
   export PYTHONNOUSERSITE=1
   export PYTHONUNBUFFERED=1
@@ -120,6 +124,25 @@ run_field_tool() {
   mkdir -p "$EB_DATA_DIR"
   # argv[1] is the flag the frozen backend's dispatch_cli already understands.
   exec "$BACKEND" "$@"
+}
+
+# Drop listeners on the API and UI ports so a crashed previous run cannot
+# hold 127.0.0.1:8000 / :3000. Same fallbacks as install-and-run.sh
+# (lsof, then fuser, then ss). Debian minimal images often lack lsof.
+free_port() {
+  local port="$1"
+  local pids=""
+  if command -v lsof >/dev/null 2>&1; then
+    pids="$(lsof -ti "tcp:${port}" 2>/dev/null || true)"
+  elif command -v fuser >/dev/null 2>&1; then
+    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+    return 0
+  elif command -v ss >/dev/null 2>&1; then
+    pids="$(ss -lptn "sport = :${port}" 2>/dev/null \
+      | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u | tr '\n' ' ')"
+  fi
+  # shellcheck disable=SC2086
+  [ -n "${pids:-}" ] && kill $pids 2>/dev/null || true
 }
 
 stop_pidfile() {
@@ -185,6 +208,8 @@ cmd_start() {
   local run="$EB_DATA_DIR/.run"
   stop_pidfile "$run/backend.pid"
   stop_pidfile "$run/frontend.pid"
+  free_port 8000
+  free_port 3000
 
   log "Starting Easy-Books — data folder: $EB_DATA_DIR"
   (

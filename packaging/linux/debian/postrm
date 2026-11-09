@@ -1,3 +1,9 @@
 #!/bin/sh
 set -e
-echo "Easy-Books removed. Each user's books were left in ~/.easy-books."
+# dpkg runs postrm on upgrade as well as removal. Only say the package is
+# gone when it is actually being removed or purged.
+case "${1:-}" in
+  remove|purge)
+    echo "Easy-Books removed. Each user's books were left in ~/.easy-books."
+    ;;
+esac

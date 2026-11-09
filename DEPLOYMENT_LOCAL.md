@@ -204,7 +204,7 @@ easy-books
 # or, without dpkg: tar -xzf dist/linux/easy-books-*-linux-*.tar.gz && ./easy-books/easy-books
 ```
 
-A git checkout can still use `./install-and-run.sh` (builds from source). The `.deb` and tarball are the prebuilt release. Tagged releases upload the Windows exe, the `.deb`, and the tarball (`.github/workflows/release.yml`).
+A git checkout can still use `./install-and-run.sh` (builds from source). The `.deb` and tarball are the prebuilt release. Tagged releases upload the Windows exe, the `.deb`, and the tarball (`.github/workflows/release.yml`). The Linux freeze runs on `ubuntu-24.04` (glibc 2.39); the package depends on `libc6 (>= 2.39)`. PyInstaller needs `patchelf` on that machine (`apt-get install patchelf`). `desktop/scripts/prepare-resources.sh` installs it on Linux when it is missing.
 
 ## Resolved decisions (Phase 2 complete)
 

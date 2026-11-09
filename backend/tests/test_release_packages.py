@@ -56,6 +56,8 @@ def test_stub_deb_and_tarball_are_installable_layouts(tmp_path):
     assert "Package: easy-books" in info
     assert "Architecture:" in info
     assert "libcairo2" in info
+    assert "libc6 (>= 2.39)" in info
+    assert "libc6 (>= 2.31)" not in info
 
     listing = _run(["dpkg-deb", "-c", str(debs[0])]).stdout
     assert "./usr/bin/easy-books" in listing
@@ -136,3 +138,58 @@ def test_prepare_resources_sh_uses_npm_ci():
     text = (ROOT / "desktop" / "scripts" / "prepare-resources.sh").read_text(encoding="utf-8")
     assert "npm ci" in text
     assert "npm install" not in text
+    assert "patchelf" in text
+
+
+def test_launcher_pins_backend_port_and_clears_listen_ports():
+    """Ambient PORT must not move the API off the port the health check uses."""
+    text = LAUNCHER.read_text(encoding="utf-8")
+    env_fn = text.split("export_runtime_env()", 1)[1].split("\n}\n", 1)[0]
+    assert "export PORT=8000" in env_fn
+    assert 'export PORT="${PORT' not in env_fn
+    start = text.split("cmd_start()", 1)[1]
+    assert "free_port 8000" in start
+    assert "free_port 3000" in start
+    assert "export PORT=3000" in start
+    assert 'lsof -ti "tcp:${port}"' in text
+    assert "fuser -k" in text
+    assert "ss -lptn" in text
+
+
+def test_launcher_port_pin_beats_ambient_port(tmp_path):
+    out = tmp_path / "out"
+    _run(["bash", str(BUILD), "--stub", "--output", str(out)])
+    deb = next(out.glob("*.deb"))
+    extract = tmp_path / "extract"
+    _run(["dpkg-deb", "-x", str(deb), str(extract)])
+    backend = extract / "opt" / "easy-books" / "backend" / "easybooks-backend"
+    backend.write_text("#!/bin/sh\nprintf 'port:%s\\n' \"$PORT\"\n", encoding="utf-8")
+    backend.chmod(0o755)
+    env = {
+        **os.environ,
+        "PORT": "5555",
+        "EB_RELEASE_ROOT": str(extract / "opt" / "easy-books"),
+        "EB_DATA_DIR": str(tmp_path / "books"),
+    }
+    forwarded = _run([str(extract / "usr" / "bin" / "easy-books"), "activate-license"], env=env)
+    assert forwarded.stdout.strip() == "port:8000"
+
+
+def test_postrm_announces_removal_only():
+    script = ROOT / "packaging" / "linux" / "debian" / "postrm"
+    text = script.read_text(encoding="utf-8")
+    assert "remove|purge" in text
+    upgrade = subprocess.run(["sh", str(script), "upgrade"], text=True, capture_output=True, check=True)
+    assert upgrade.stdout == ""
+    removed = subprocess.run(["sh", str(script), "remove"], text=True, capture_output=True, check=True)
+    assert "Easy-Books removed" in removed.stdout
+    purged = subprocess.run(["sh", str(script), "purge"], text=True, capture_output=True, check=True)
+    assert "Easy-Books removed" in purged.stdout
+
+
+def test_linux_freeze_job_installs_patchelf_on_glibc_239():
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    linux = workflow.split("build-linux:", 1)[1].split("build-macos:", 1)[0]
+    assert "runs-on: ubuntu-24.04" in linux
+    assert "runs-on: ubuntu-latest" not in linux
+    assert "patchelf" in linux

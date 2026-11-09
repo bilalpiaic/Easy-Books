@@ -194,7 +194,10 @@ jobs:
   build-linux:
     name: Build (Debian/Linux terminal)
     needs: validate
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 is glibc 2.39. packaging/linux/debian/control.in declares
+    # libc6 (>= 2.39). Do not move this label without moving that dependency:
+    # ubuntu-latest tracks a newer glibc and the .deb would install, then fail to load.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -210,10 +213,13 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install WeasyPrint system libraries
+      - name: Install patchelf and WeasyPrint system libraries
         run: |
           sudo apt-get update -qq
+          # patchelf rewrites RPATH inside the PyInstaller freeze. Without it
+          # the Linux sidecar build fails, and publish waits on this job.
           sudo apt-get install -y --no-install-recommends \
+            patchelf \
             libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 \
             libgdk-pixbuf-2.0-0 libglib2.0-0 libffi8 shared-mime-info \
             fonts-dejavu-core
