@@ -148,12 +148,44 @@ def test_launcher_pins_backend_port_and_clears_listen_ports():
     assert "export PORT=8000" in env_fn
     assert 'export PORT="${PORT' not in env_fn
     start = text.split("cmd_start()", 1)[1]
-    assert "free_port 8000" in start
-    assert "free_port 3000" in start
+    assert "free_our_listeners 8000" in start
+    assert "free_our_listeners 3000" in start
     assert "export PORT=3000" in start
-    assert 'lsof -ti "tcp:${port}"' in text
-    assert "fuser -k" in text
+    assert "-sTCP:LISTEN" in text
     assert "ss -lptn" in text
+    assert "fuser -k" not in text
+    assert "lsof -ti" not in text
+
+
+def test_sidecar_exe_selection_skips_unrelated_processes():
+    """our_sidecar_exe matches the Electron rule without opening a port."""
+    text = LAUNCHER.read_text(encoding="utf-8")
+    body = "our_sidecar_exe()" + text.split("our_sidecar_exe()", 1)[1].split("\nlistener_pids()", 1)[0]
+    script = f"""
+set -euo pipefail
+ROOT=/opt/easy-books
+{body}
+check() {{
+  if our_sidecar_exe "$1"; then printf 'ours %s\\n' "$2"; else printf 'leave %s\\n' "$2"; fi
+}}
+check /opt/easy-books/backend/easybooks-backend backend
+check /opt/easy-books/node/bin/node bundled-node
+check /home/someone/easybooks-backend other-copy
+check /usr/lib/firefox/firefox firefox
+check /usr/bin/node system-node
+check /opt/easy-books-other/bin/node lookalike
+check "" empty
+"""
+    out = _run(["bash", "-c", script]).stdout.splitlines()
+    assert out == [
+        "ours backend",
+        "ours bundled-node",
+        "ours other-copy",
+        "leave firefox",
+        "leave system-node",
+        "leave lookalike",
+        "leave empty",
+    ]
 
 
 def test_launcher_port_pin_beats_ambient_port(tmp_path):

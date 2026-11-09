@@ -126,23 +126,58 @@ run_field_tool() {
   exec "$BACKEND" "$@"
 }
 
-# Drop listeners on the API and UI ports so a crashed previous run cannot
-# hold 127.0.0.1:8000 / :3000. Same fallbacks as install-and-run.sh
-# (lsof, then fuser, then ss). Debian minimal images often lack lsof.
-free_port() {
+# True when this executable is an Easy-Books sidecar (frozen backend, or
+# anything shipped under the payload root, including the bundled Node).
+# Matches desktop/main.js isOurSidecarExe: never a browser or another service.
+our_sidecar_exe() {
+  local exe="$1"
+  local lower
+  [ -n "$exe" ] || return 1
+  lower="$(printf '%s' "$exe" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    *easybooks-backend*) return 0 ;;
+  esac
+  [ -n "${ROOT:-}" ] || return 1
+  case "$exe" in
+    "$ROOT"/*) return 0 ;;
+  esac
+  return 1
+}
+
+# LISTEN pids only. A plain lsof port query also lists connected clients
+# (a browser on :3000). Do not use fuser to signal the port.
+listener_pids() {
   local port="$1"
-  local pids=""
   if command -v lsof >/dev/null 2>&1; then
-    pids="$(lsof -ti "tcp:${port}" 2>/dev/null || true)"
-  elif command -v fuser >/dev/null 2>&1; then
-    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+    lsof -nP -iTCP:"${port}" -sTCP:LISTEN -t 2>/dev/null || true
     return 0
-  elif command -v ss >/dev/null 2>&1; then
-    pids="$(ss -lptn "sport = :${port}" 2>/dev/null \
-      | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u | tr '\n' ' ')"
   fi
-  # shellcheck disable=SC2086
-  [ -n "${pids:-}" ] && kill $pids 2>/dev/null || true
+  if command -v ss >/dev/null 2>&1; then
+    ss -lptn "sport = :${port}" 2>/dev/null \
+      | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u
+  fi
+}
+
+# Stop leftover Easy-Books listeners so a crashed run cannot hold
+# 127.0.0.1:8000 / :3000. Leave every other listener alone.
+# Returns 1 when a non-Easy-Books process is still listening.
+free_our_listeners() {
+  local port="$1"
+  local pid exe foreign=0
+  while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    [ "$pid" = "$$" ] && continue
+    exe="$(readlink "/proc/${pid}/exe" 2>/dev/null || true)"
+    exe="${exe% (deleted)}"
+    if our_sidecar_exe "$exe"; then
+      log "Stopping stale Easy-Books listener pid=${pid} on port ${port}: ${exe}"
+      kill "$pid" 2>/dev/null || true
+    else
+      foreign=1
+      log "Port ${port} is in use by pid ${pid} (${exe:-unknown}). Not stopping it."
+    fi
+  done < <(listener_pids "$port")
+  [ "$foreign" -eq 0 ]
 }
 
 stop_pidfile() {
@@ -208,8 +243,12 @@ cmd_start() {
   local run="$EB_DATA_DIR/.run"
   stop_pidfile "$run/backend.pid"
   stop_pidfile "$run/frontend.pid"
-  free_port 8000
-  free_port 3000
+  blocked=""
+  free_our_listeners 8000 || blocked="${blocked} 8000"
+  free_our_listeners 3000 || blocked="${blocked} 3000"
+  if [ -n "$blocked" ]; then
+    die "Port${blocked} is already in use by another program. Easy-Books only stops its own listeners."
+  fi
 
   log "Starting Easy-Books — data folder: $EB_DATA_DIR"
   (
