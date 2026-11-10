@@ -52,6 +52,9 @@ def create_checkout(body: CheckoutBody, session: SessionDep, user: AdminUserDep)
     tenant = session.get(Tenant, user.tenant_id)
     if not tenant:
         raise HTTPException(404)
+    from services.paddle_billing import checkout_body, paddle_configured, price_id
+    if paddle_configured() and price_id(body.plan):
+        return checkout_body(body.plan, tenant.id)
     secret = os.environ.get("STRIPE_SECRET_KEY", "").strip()
     if not secret:
         if is_production():
@@ -127,6 +130,9 @@ async def stripe_webhook(request: Request, session: SessionDep):
 
     if hasattr(event, "to_dict_recursive"):
         event = event.to_dict_recursive()
+    event_id = event.get("id") if isinstance(event, dict) else getattr(event, "id", None)
+    if event_id and not _claim_billing_event(session, "stripe", str(event_id)):
+        return {"received": True, "duplicate": True}
     etype = event.get("type") if isinstance(event, dict) else getattr(event, "type", None)
     data = event.get("data", {}).get("object", {}) if isinstance(event, dict) else {}
 
@@ -162,6 +168,21 @@ async def stripe_webhook(request: Request, session: SessionDep):
         _handle_checkout_completed(session, data)
 
     return {"received": True}
+
+
+def _claim_billing_event(session, provider: str, event_id: str) -> bool:
+    from models import BillingEvent
+    existing = session.exec(
+        select(BillingEvent).where(
+            BillingEvent.provider == provider,
+            BillingEvent.event_id == event_id,
+        )
+    ).first()
+    if existing:
+        return False
+    session.add(BillingEvent(provider=provider, event_id=event_id))
+    session.commit()
+    return True
 
 
 def _handle_checkout_completed(session, data: dict) -> None:

@@ -2344,6 +2344,39 @@ class RevokedToken(SQLModel, table=True):
     expires_at: datetime = Field(index=True)
 
 
+class RefreshToken(SQLModel, table=True):
+    """Rotating refresh token (#432). Raw value is never stored."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    tenant_id: int = Field(foreign_key="tenant.id", index=True)
+    token_hash: str = Field(unique=True, index=True)
+    family_id: str = Field(index=True)
+    expires_at: datetime
+    revoked_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class BillingEvent(SQLModel, table=True):
+    """Idempotency row for Stripe and Paddle webhooks."""
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_billing_event_provider_id"),
+    )
+    id: Optional[int] = Field(default=None, primary_key=True)
+    provider: str = Field(index=True)
+    event_id: str = Field(index=True)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class TenantDeletionRequest(SQLModel, table=True):
+    """30-day grace before a tenant purge (#432). Purge stays flag-gated."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    tenant_id: int = Field(foreign_key="tenant.id", index=True)
+    requested_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    requested_at: datetime = Field(default_factory=utc_now)
+    purge_after: datetime
+    status: str = Field(default="pending", index=True)
+
+
 class SequenceCounter(SQLModel, table=True):
     """Per-tenant atomic counter for document numbers.
 

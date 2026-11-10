@@ -1,0 +1,102 @@
+"""Public signup gates (#430 invite-only, #432 open-signup preflight).
+
+Unset ``SIGNUP_ENABLED`` is on in dev/test and off in production. Turning it
+on in production requires Turnstile, email verification, SMTP, and a
+disposable-domain block. SSO signup uses the same gate.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from datetime import datetime, timezone
+
+from sqlmodel import Session, func, select
+
+from models import User
+from services.security_policy import is_production
+
+_DISPOSABLE = {
+    "mailinator.com",
+    "guerrillamail.com",
+    "yopmail.com",
+    "10minutemail.com",
+    "tempmail.com",
+    "trashmail.com",
+}
+
+
+def _flag(name: str) -> bool:
+    return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def signup_enabled() -> bool:
+    raw = (os.environ.get("SIGNUP_ENABLED") or "").strip()
+    if not raw:
+        return not is_production()
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
+def signup_preflight_gaps() -> list[str]:
+    """Missing controls that must exist before production signup is allowed."""
+    if not is_production():
+        return []
+    gaps: list[str] = []
+    if not (os.environ.get("TURNSTILE_SECRET") or "").strip():
+        gaps.append("Turnstile")
+    if not _flag("SIGNUP_EMAIL_VERIFICATION"):
+        gaps.append("email verification")
+    if not (os.environ.get("SMTP_HOST") or "").strip():
+        gaps.append("SMTP")
+    if not _flag("SIGNUP_BLOCK_DISPOSABLE"):
+        gaps.append("disposable-domain block")
+    return gaps
+
+
+def signup_denied_detail(session: Session, email: str, turnstile_token: str | None = None) -> str | None:
+    if not signup_enabled():
+        return "Public signup is disabled"
+    gaps = signup_preflight_gaps()
+    if gaps:
+        return "Signup preflight refused: " + ", ".join(gaps)
+    allow = {
+        part.strip().lower()
+        for part in (os.environ.get("SIGNUP_ALLOWLIST") or "").split(",")
+        if part.strip()
+    }
+    if allow and email.strip().lower() not in allow:
+        return "This email is not on the signup allowlist"
+    if _flag("SIGNUP_BLOCK_DISPOSABLE"):
+        domain = email.split("@")[-1].strip().lower()
+        if domain in _DISPOSABLE:
+            return "Disposable email domains are not accepted"
+    cap_raw = (os.environ.get("SIGNUP_DAILY_CAP") or "").strip()
+    if cap_raw:
+        cap = int(cap_raw)
+        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        n = session.exec(
+            select(func.count(User.id)).where(User.created_at >= start)
+        ).one()
+        if int(n or 0) >= cap:
+            return "Daily signup cap reached"
+    secret = (os.environ.get("TURNSTILE_SECRET") or "").strip()
+    if secret and not verify_turnstile(secret, turnstile_token or ""):
+        return "Turnstile verification failed"
+    return None
+
+
+def verify_turnstile(secret: str, token: str) -> bool:
+    if not token:
+        return False
+    body = json.dumps({"secret": secret, "response": token}).encode()
+    req = urllib.request.Request(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode())
+    except Exception:
+        return False
+    return bool(payload.get("success"))

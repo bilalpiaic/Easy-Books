@@ -6,32 +6,34 @@ _Last reviewed: 2026-11-10. Product code through the mill, Studio, localization,
 
 **What is shipped.** v5 IFRS + country packs, v6 growth A/B, entitlements/Studio (#370–#376), Weighbridge (#391), UK MTD + Malaysia MyInvois (#306), the Capacitor shell (#307), and the SOC 2 evidence catalogue (#309) are on `main`. Nine demo tenants, dual-home dashboards (layout schema v4), and Node 24 images are current. Human-visible dates are `dd-mmm-yy`.
 
-**What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) — Production SaaS: trust, multi-replica, thin host. Child issues **#418–#432** are the build order. Do not treat Vercel + Neon as the paying-tenant host. The pilot host, once Waves A and B are green, is DigitalOcean App Platform in **`sgp1`** (web, API, ARQ worker, migrate job, Managed Postgres 16, Valkey, Spaces). Desktop, Compose, and script installers stay first-class on every change.
+**What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) — Production SaaS: trust, multi-replica, thin host. The application code for Waves A–D is in the tree. What remains is operational: a DigitalOcean App Platform app in **`sgp1`**, a Paddle seller account, a restore drill, and turning on `RLS_ENFORCE`, `REFRESH_TOKENS_ENABLED`, and `PURGE_TENANTS` only after soak. Desktop, Compose, and script installers stay first-class. Do not treat Vercel + Neon as the paying-tenant host. Spec: [`deploy/digitalocean/app.yaml`](../deploy/digitalocean/app.yaml).
 
 The September 2026 [production launch plan](superpowers/plans/2026-09-06-production-launch.md) (Stripe live keys, Vercel backend, Neon PITR) is **superseded** by #416. Stripe stays dormant; card checkout at GA is Paddle (#431). Do not reopen #307, #308 (declarative marketplace only), or #309.
 
-### Wave A — Trust (start here)
+### Wave A — Trust (code on `main` / this branch)
 
-| Issue | Title | Status |
-|-------|-------|--------|
-| **#422** | Alembic upgrades an empty Postgres 16 to one head | **In progress** — `0011_stock_locations` boolean inserts use SQL `TRUE`; CI gate `backend/scripts/check_alembic.py` (one head; duplicate prefixes `0023`/`0024`/`0025`/`0027` grandfathered). Still open: `lock_timeout`, drift gate as a hard fail |
-| **#421** | Cross-tenant isolation suite (id routes + create FKs) on Postgres | Open |
-| **#420** | One signed Stripe webhook; no silent paid upgrades | Open |
-| **#419** | Fail-closed production defaults (demo login, seed, TOTP, JWT secret) | Open |
-| **#418** | Authenticated logos, avatars, and PDFs | Open |
-| **#423** | Node 24 in CI and images | **Shipped on `main`** — `node:24-alpine` and workflow `node-version: "24"` |
+### Wave C — Pilot (code; host account still to create)
 
-### Wave B — Multi-replica (after A)
+`SIGNUP_ENABLED` defaults off in production. `POST /api/ops/tenants` provisions a company and returns an owner invite link without SMTP. `DISABLED_MODULES=healthcare` 404s healthcare routes and blocks install. `POST /api/ops/imports` loads JSON (dry-run by default) into a new tenant and refuses healthcare rows while that module is disabled. Paddle checkout and `/api/paddle/webhook` are idempotent; production checkout without Paddle or Stripe is 503 and does not change the plan. `TENANT_CARD_PAYMENTS` defaults off. App spec: `deploy/digitalocean/app.yaml`.
 
-#424 pool + `APP_ROLE` + migrations off API boot · #425 background jobs once per cluster · #426 one object-storage layer · #427 live/ready probes, Redis limits, real client IPs · #428 encrypt integration secrets, SSRF guard, no self-update on SaaS.
+### Wave D — GA (code; flags default off)
 
-### Wave C — Pilot (after B)
+RLS shadow policies ship in Alembic `0092_saas_waves` (owner bypass until `RLS_ENFORCE=true`). `services/rls.widen_scope` is the consolidation/intercompany escape. Refresh tokens rotate when `REFRESH_TOKENS_ENABLED=true` (15-minute access, native clients via `X-EB-Client: native`). `GET /api/account/export` and `POST /api/account/deletion-request` give a 30-day grace; purge runs only with `PURGE_TENANTS=true` after that grace. `SESSION_SCOPED_TENANT=true` stops `POST /api/auth/switch-tenant` from writing `User.tenant_id`. Open signup in production is refused until Turnstile, email verification, SMTP, and the disposable-domain block are configured.
 
-#429 App Platform in `sgp1` · #430 invite-only ops, healthcare API kill switch, desktop tenant import · #431 Paddle Merchant of Record.
+### Wave A — Trust (in the tree)
 
-### Wave D — GA (after a quiet pilot)
+| Issue | Status |
+|-------|--------|
+| **#418** | Authenticated file routes. Public `/uploads` is not the download path. |
+| **#419** | Production defaults: no demo seed, no demo login, owner TOTP, JWT secret required. |
+| **#420** | One Stripe webhook. Unsigned bodies rejected in production. Offline checkout is 503 in production. Event ids are deduped. |
+| **#421** | Cross-tenant invoice, bill, and healthcare tests in `tests/test_tenant_isolation.py`. |
+| **#422** | `0011` uses SQL `TRUE`. `lock_timeout` is 5s in `alembic/env.py`. `scripts/check_alembic.py` enforces one head. |
+| **#423** | Node 24 in images and workflows. |
 
-#432 RLS, open signup, refresh tokens, export/delete. Not a launch blocker.
+### Wave B — Multi-replica (in the tree)
+
+#424 pool, `APP_ROLE`, migrations off API boot · #425 schedulers once · #426 `services/storage.py` · #427 live/ready probes and `TRUSTED_PROXIES` · #428 Fernet secrets, SSRF guard, self-update off in production.
 
 **v6 Growth Track [#298](https://github.com/bilalpiaic/Easy-Books/issues/298):** A + B **landed on `main`** (PRs #323–#351). The table below is history, not a build queue.
 

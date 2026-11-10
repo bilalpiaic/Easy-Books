@@ -79,16 +79,20 @@ def _hash_reset_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _mint_user_token(user: User) -> str:
+def _mint_user_token(user: User, *, tenant_id: int | None = None, role: str | None = None) -> str:
+    from services.refresh_tokens import access_token_minutes
+    active_tenant = user.tenant_id if tenant_id is None else tenant_id
+    active_role = user.role if role is None else role
     return create_access_token(
         data={
             "sub": user.email,
-            "tenant_id": user.tenant_id,
+            "tenant_id": active_tenant,
+            "active_tenant_id": active_tenant,
             "full_name": user.full_name,
-            "role": user.role,
+            "role": active_role,
             "jti": str(uuid.uuid4()),
         },
-        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        expires_delta=timedelta(minutes=access_token_minutes()),
     )
 
 
@@ -190,10 +194,15 @@ class UserSignup(BaseModel):
     full_name: str
     company_name: str
     business_model: Optional[str] = "simple"
+    turnstile_token: Optional[str] = None
 
 
 @router.post("/signup")
 def signup(data: UserSignup, session: SessionDep, response: Response):
+    from services.signup_policy import signup_denied_detail
+    denied = signup_denied_detail(session, data.email, data.turnstile_token)
+    if denied:
+        raise HTTPException(status_code=403, detail=denied)
     existing = session.exec(select(User).where(User.email == data.email)).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -296,18 +305,7 @@ def login(
             "token_type": "bearer",
         }
 
-    token = create_access_token(
-        data={
-            "sub": user.email,
-            "tenant_id": user.tenant_id,
-            "full_name": user.full_name,
-            "role": user.role,
-            # Unique token id — lets /logout revoke exactly this token via
-            # the RevokedToken denylist (#113).
-            "jti": str(uuid.uuid4()),
-        },
-        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
-    )
+    token = _mint_user_token(user)
     # Ensure home membership exists (covers legacy users created before #220)
     ensure_membership(
         session, user_id=user.id, tenant_id=user.tenant_id, role=user.role
@@ -325,7 +323,7 @@ def login(
     # Soft nudge only — never force a package wall. Add-ons live at /apps.
     addons_suggested = (set(_mods) == {"base"} or not _mods) and not _meta
     totp_setup_required = owner_must_setup_totp(user)
-    return {
+    body = {
         "access_token": token, "token_type": "bearer", "role": user.role,
         "csrf_token": csrf, "must_change_password": user.must_change_password,
         "onboarding_required": False,
@@ -333,6 +331,11 @@ def login(
         "totp_enabled": bool(getattr(user, "totp_enabled", False)),
         "totp_setup_required": totp_setup_required,
     }
+    from services.refresh_tokens import enabled as refresh_enabled, issue as issue_refresh
+    if refresh_enabled():
+        native = request.headers.get("x-eb-client", "").lower() == "native"
+        body["refresh_token"] = issue_refresh(session, user, native=native)
+    return body
 
 
 @router.post("/logout")
@@ -367,6 +370,14 @@ def logout(session: SessionDep, request: Request, response: Response):
                     session.rollback()
         except JWTError:
             pass  # invalid/expired token — nothing to revoke
+        else:
+            from services.refresh_tokens import enabled as refresh_enabled, revoke_user
+            if refresh_enabled():
+                email = payload.get("sub")
+                if email:
+                    account = session.exec(select(User).where(User.email == email)).first()
+                    if account is not None:
+                        revoke_user(session, account.id)
     response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
     response.delete_cookie(CSRF_COOKIE_NAME, path="/")
     return {"success": True}
@@ -445,7 +456,11 @@ def switch_tenant(
     request: Request,
     response: Response,
 ):
-    """Switch active tenant: update User.tenant_id/role, remint JWT (#220)."""
+    """Switch active tenant and remint the JWT (#220).
+
+    ``SESSION_SCOPED_TENANT=true`` keeps the active company in the token
+    instead of writing ``User.tenant_id``.
+    """
     membership = get_membership(session, user.id, body.tenant_id)
     if membership is None:
         raise HTTPException(403, "You are not a member of that company")
@@ -457,24 +472,50 @@ def switch_tenant(
 
     _revoke_presented_token(session, request)
 
-    user.tenant_id = membership.tenant_id
-    user.role = membership.role
-    session.add(user)
-    session.commit()
-    session.refresh(user)
-
-    token = _mint_user_token(user)
+    scoped = (os.environ.get("SESSION_SCOPED_TENANT") or "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+    if scoped:
+        token = _mint_user_token(
+            user, tenant_id=membership.tenant_id, role=membership.role,
+        )
+        active_role = membership.role
+        active_tenant = membership.tenant_id
+    else:
+        user.tenant_id = membership.tenant_id
+        user.role = membership.role
+        session.add(user)
+        session.commit()
+        session.refresh(user)
+        token = _mint_user_token(user)
+        active_role = user.role
+        active_tenant = user.tenant_id
     _set_access_cookie(response, token)
     csrf = secrets.token_urlsafe(32)
     _set_csrf_cookie(response, csrf)
     return {
         "access_token": token,
         "token_type": "bearer",
-        "role": user.role,
+        "role": active_role,
         "csrf_token": csrf,
-        "tenant_id": user.tenant_id,
+        "tenant_id": active_tenant,
         "tenant_name": tenant.name,
     }
+
+
+class RefreshBody(BaseModel):
+    refresh_token: str
+
+
+@router.post("/refresh")
+def refresh_session(body: RefreshBody, session: SessionDep, request: Request):
+    from services.refresh_tokens import enabled as refresh_enabled, rotate
+    if not refresh_enabled():
+        raise HTTPException(404, "Refresh tokens are disabled")
+    native = request.headers.get("x-eb-client", "").lower() == "native"
+    user, new_raw = rotate(session, body.refresh_token, native=native)
+    token = _mint_user_token(user)
+    return {"access_token": token, "refresh_token": new_raw, "token_type": "bearer"}
 
 
 # ── Profile self-service ──────────────────────────────────────────────────────
@@ -701,8 +742,13 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
         raise HTTPException(status_code=404, detail="Invite is invalid or has expired")
     existing = session.exec(select(User).where(User.email == invite.email)).first()
     if existing:
-        # Attach membership for an existing account that somehow still has a
-        # pending invite token (e.g. emailed before attach was available).
+        # An existing account cannot be taken over or switched by an invite
+        # link alone. The password must match that account.
+        if not verify_password(data.password, existing.hashed_password):
+            raise HTTPException(
+                status_code=401,
+                detail="Password does not match the existing account",
+            )
         ensure_membership(
             session,
             user_id=existing.id,

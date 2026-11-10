@@ -175,6 +175,9 @@ def install_module_for_tenant(
     entitling ``spinning`` can install ``inventory`` + ``purchase_store``
     even when those ids are not themselves on the tenant's plan.
     """
+    from services.module_gate import module_disabled
+    if module_disabled(module_id):
+        raise HTTPException(404, "Not found")
     if module_id not in MODULE_REGISTRY:
         raise HTTPException(404, f"Unknown module: {module_id!r}")
 
