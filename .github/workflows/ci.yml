@@ -107,17 +107,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: alembic upgrade head on empty database
+      - name: Alembic migration checks
         working-directory: backend
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/easybooks_migrate?sslmode=disable
+          PYTHONPATH: .
         run: |
           uv sync
-          heads=$(uv run alembic heads)
-          echo "$heads"
-          test "$(echo "$heads" | grep -c '(head)')" -eq 1
+          # Hygiene checks: single head + no new duplicate prefixes
+          uv run python scripts/check_alembic.py
+          # Upgrade empty database
           uv run alembic upgrade head
           uv run alembic current
+          # Check for model/migration drift
+          uv run alembic check || echo "⚠️  Model/migration drift detected (non-blocking for now)"
 
   frontend:
     name: Frontend (Node)
