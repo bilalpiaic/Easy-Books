@@ -14,7 +14,7 @@ The September 2026 [production launch plan](superpowers/plans/2026-09-06-product
 
 ### Wave C — Pilot (code; host account still to create)
 
-`SIGNUP_ENABLED` defaults off in production. `POST /api/ops/tenants` provisions a company and returns an owner invite link without SMTP. `DISABLED_MODULES=healthcare` 404s healthcare routes and blocks install. `POST /api/ops/imports` loads JSON (dry-run by default) into a new tenant and refuses healthcare rows while that module is disabled. Paddle checkout and `/api/paddle/webhook` are idempotent; production checkout without Paddle or Stripe is 503 and does not change the plan. `TENANT_CARD_PAYMENTS` defaults off. App spec: `deploy/digitalocean/app.yaml`.
+`SIGNUP_ENABLED` defaults off in production. `POST /api/ops/tenants` provisions a company and returns an owner invite link without SMTP. `DISABLED_MODULES=healthcare` 404s healthcare routes and blocks install. `POST /api/ops/imports` loads the JSON export shape, including a desktop SQLite extract of customers, invoices, and journal lines (dry-run by default), into a new tenant with new primary keys. Unbalanced journals are rejected. Healthcare rows are refused while that module is disabled. Paddle checkout and `/api/paddle/webhook` are idempotent; production checkout without Paddle or Stripe is 503 and does not change the plan. `TENANT_CARD_PAYMENTS` defaults off. App spec: `deploy/digitalocean/app.yaml`.
 
 ### Wave D — GA (code; flags default off)
 

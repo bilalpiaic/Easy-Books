@@ -4,13 +4,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import sqlite3
+from decimal import Decimal
 
 from datetime import datetime, timedelta
 
 from sqlmodel import Session, select
 
-from models import BillingEvent, Customer, Tenant, User, UserInvite
+from models import BillingEvent, Customer, Invoice, JournalEntry, Tenant, User, UserInvite
 from services.rls_catalog import tables_with_tenant_id
+from services.tenant_portability import payload_from_sqlite
 
 
 def _signup(client, email: str) -> dict:
@@ -182,6 +185,85 @@ def test_export_and_balanced_import(client, monkeypatch):
         json={"company_name": "Hospital", "payload": {"hc_patient": [{"id": 1}]}},
     )
     assert refused.status_code == 400
+
+
+def test_mill_sqlite_import_matches_books_without_id_collision(client, monkeypatch, tmp_path):
+    auth = _signup(client, "mill-import@co.test")
+    created = client.post("/api/customers", headers=auth, json={"name": "Already here"})
+    assert created.status_code == 201, created.text
+    existing_id = created.json()["id"]
+
+    db_path = tmp_path / "mill.db"
+    con = sqlite3.connect(db_path)
+    con.executescript(
+        """
+        CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT, email TEXT);
+        CREATE TABLE invoice (
+            id INTEGER PRIMARY KEY, number TEXT, customer_id INTEGER,
+            issue_date TEXT, due_date TEXT, total TEXT, status TEXT, description TEXT
+        );
+        CREATE TABLE journal (
+            id INTEGER PRIMARY KEY, jv_number TEXT, date TEXT, description TEXT,
+            account_code TEXT, debit TEXT, credit TEXT
+        );
+        INSERT INTO customer VALUES (1, 'Mill Buyer', 'buyer@mill.test');
+        INSERT INTO invoice VALUES (
+            7, 'SL-2026-1', 1, '2026-03-01', '2026-03-31', '1000.00', 'posted', 'Yarn'
+        );
+        INSERT INTO journal VALUES
+            (1, 'SL-1', '2026-03-01', 'Yarn sale', '1100', '1000.00', '0'),
+            (2, 'SL-1', '2026-03-01', 'Yarn sale', '4000', '0', '1000.00');
+        """
+    )
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("OPS_ADMIN_EMAILS", "mill-import@co.test")
+    imported = client.post(
+        "/api/ops/imports",
+        headers=auth,
+        json={
+            "company_name": "Imported Mill",
+            "business_model": "manufacturing",
+            "dry_run": False,
+            "payload": payload_from_sqlite(str(db_path)),
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    body = imported.json()
+    assert body["invoices"] == 1
+    assert Decimal(body["trial_balance"]["debit"]) == Decimal("1000.00")
+    assert Decimal(body["trial_balance"]["credit"]) == Decimal("1000.00")
+    new_customer_id = int(body["customer_id_map"]["1"])
+    assert new_customer_id != existing_id
+    tenant_id = body["tenant_id"]
+    with _session(client) as s:
+        invoices = s.exec(select(Invoice).where(Invoice.tenant_id == tenant_id)).all()
+        assert len(invoices) == 1
+        assert invoices[0].number == "SL-2026-1"
+        assert invoices[0].customer_id == new_customer_id
+        buyer = s.get(Customer, new_customer_id)
+        assert buyer is not None and buyer.tenant_id == tenant_id
+        assert buyer.name == "Mill Buyer"
+        still = s.get(Customer, existing_id)
+        assert still is not None and still.name == "Already here" and still.tenant_id != tenant_id
+        lines = s.exec(select(JournalEntry).where(JournalEntry.tenant_id == tenant_id)).all()
+        debit = sum((line.debit for line in lines), Decimal("0"))
+        credit = sum((line.credit for line in lines), Decimal("0"))
+        assert debit == credit == Decimal("1000.00")
+        assert all(line.tenant_id == tenant_id for line in lines)
+
+
+def test_suspended_tenant_cannot_post_an_invoice(client):
+    auth = _signup(client, "suspended@co.test")
+    with _session(client) as s:
+        user = s.exec(select(User).where(User.email == "suspended@co.test")).one()
+        tenant = s.get(Tenant, user.tenant_id)
+        tenant.is_suspended = True
+        s.add(tenant)
+        s.commit()
+    refused = client.post("/api/invoices", headers=auth, json={"customer_name": "X"})
+    assert refused.status_code == 402
 
 
 def test_ops_provision_returns_invite_without_smtp(client, monkeypatch):
