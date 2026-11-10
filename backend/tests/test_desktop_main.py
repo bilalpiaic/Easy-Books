@@ -117,7 +117,19 @@ def test_desktop_app_icon_replaces_electron_default():
     assert "build/icon.png" in yml
     assert "appIconPath" in main
     assert "icon: appIconPath()" in main
-    assert "splashUrl" in main
+    assert "loadSplash" in main
+    assert "loadFile" in main
+    assert "process.resourcesPath" in main
+    splash = ROOT / "desktop" / "build" / "splash.html"
+    assert splash.is_file()
+    html = splash.read_text(encoding="utf-8")
+    assert 'src="icon.png"' in html
+    assert "file://" not in html
+    assert "from: build/icon.png, to: icon.png" in yml
+    assert "from: build/icon.ico, to: icon.ico" in yml
+    assert "from: build/splash.html, to: splash.html" in yml
+    # Regression: data: HTML + file:// into app.asar does not paint the mark.
+    assert "pathToFileURL" not in main
     # Brushed-gold EB: warm metal field, transparent corners, no matrix-green fill.
     from PIL import Image
     im = Image.open(png).convert("RGBA")

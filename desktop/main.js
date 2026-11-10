@@ -4,7 +4,6 @@ const { spawn, execFileSync } = require("child_process")
 const fs = require("fs")
 const path = require("path")
 const http = require("http")
-const { pathToFileURL } = require("url")
 
 const BACKEND_PORT = 8000, FRONTEND_PORT = 3000
 let backend, frontend, win
@@ -282,24 +281,52 @@ function failDetail(err) {
   return parts.join("\n\n").slice(0, 3500)
 }
 
+// Packaged: extraResources copies splash.html + icon.png/.ico next to app.asar
+// (process.resourcesPath). A file:// URL into app.asar cannot be used as an
+// <img src> from a data: HTML document, which is why first-run splash showed
+// Electron's default mark instead of the Easy-Books icon.
+function brandDir() {
+  if (app.isPackaged) return process.resourcesPath
+  return path.join(__dirname, "build")
+}
+
+function firstExisting(paths) {
+  for (const p of paths) {
+    if (p && fs.existsSync(p)) return p
+  }
+  return undefined
+}
+
 function appIconPath() {
-  const p = path.join(__dirname, "build", "icon.png")
-  return fs.existsSync(p) ? p : undefined
+  const dir = brandDir()
+  return firstExisting([
+    path.join(dir, "icon.ico"),
+    path.join(dir, "icon.png"),
+  ])
+}
+
+function splashHtmlPath() {
+  return firstExisting([path.join(brandDir(), "splash.html")])
 }
 
 function splashUrl() {
-  const icon = appIconPath()
-  const img = icon
-    ? `<img src="${pathToFileURL(icon).href}" width="72" height="72" alt="Easy-Books" style="display:block;margin:0 auto 14px;border-radius:16px">`
-    : ""
+  // Text-only fallback if splash.html is missing (should not happen in builds).
   return "data:text/html;charset=utf-8," + encodeURIComponent(
     `<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,Segoe UI,Arial;background:#f6f3ee;color:#1a1814">
      <div style="text-align:center">
-       ${img}
        <div style="font:600 22px/1.2 Georgia,serif">Easy-Books</div>
        <div style="margin-top:10px;font-size:13px;color:#1a1814aa">Starting up… first-time setup may take a few minutes.</div>
      </div></body>`
   )
+}
+
+async function loadSplash(window) {
+  const html = splashHtmlPath()
+  if (html) {
+    await window.loadFile(html)
+    return
+  }
+  await window.loadURL(splashUrl())
 }
 
 async function createWindow() {
@@ -312,7 +339,7 @@ async function createWindow() {
   // Show a splash immediately, then wait for BOTH sidecars before loading the
   // app — never show the UI before the API is ready. The backend may run a
   // one-time demo seed on first launch, so allow a generous window.
-  await win.loadURL(splashUrl())
+  await loadSplash(win)
   try {
     if (_spawnErr) throw new Error(_spawnErr)
     await waitForServer(BACKEND_PORT, 1200, () => {  // up to ~10 min, covers slow first-run seed

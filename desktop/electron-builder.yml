@@ -7,6 +7,11 @@ extraResources:
   - { from: resources/backend,  to: backend }
   - { from: resources/frontend, to: frontend }
   - { from: resources/node,     to: node }
+  # Unpacked next to app.asar so the first-run splash <img> and window icon
+  # are real files. file:// into asar does not render in the splash document.
+  - { from: build/icon.png, to: icon.png }
+  - { from: build/icon.ico, to: icon.ico }
+  - { from: build/splash.html, to: splash.html }
 # Field tools next to Easy-Books.exe (not extraResources — those sit under
 # resources/). They call resources/backend/easybooks-backend.exe and charge
 # %APPDATA%\easy-books-desktop.
