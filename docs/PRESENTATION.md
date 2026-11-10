@@ -8,7 +8,7 @@
 >
 > **Ground truth for current implementation:** prefer [`CLAUDE.md`](../CLAUDE.md) over older BLUEPRINT header notes (e.g. migrations — Alembic is source of truth) and over stale “still open” lines in early improvement audits.
 >
-> **Last assembled:** 2026-10-10
+> **Last assembled:** 2026-11-10. Product surface (nine models, Studio, weighbridge, country packs, dual-home dashboards, `dd-mmm-yy` dates, Node 24) is current on `main`. The open programme is production hosting — Epic #416, summarised in [`ROADMAP.md`](./ROADMAP.md). Vercel is a preview path; the intended pilot host is DigitalOcean App Platform in Singapore.
 
 ---
 

@@ -82,14 +82,13 @@ def upgrade() -> None:
 
     # ── Backfill: every existing tenant gets a Main Store, and existing
     # InventoryLayer rows attach to it so legacy behaviour is preserved.
-    # Dialect-safe boolean: integer 1 fails on Postgres BOOLEAN (#422).
+    # Dialect-safe boolean: use TRUE literal, not bound parameter.
     bind.execute(
         sa.text(
             "INSERT INTO stocklocation (tenant_id, code, name, type, is_active) "
-            "SELECT id, 'MAIN', 'Main Store', 'own', :active FROM tenant "
+            "SELECT id, 'MAIN', 'Main Store', 'own', TRUE FROM tenant "
             "WHERE id NOT IN (SELECT tenant_id FROM stocklocation WHERE code='MAIN')"
-        ),
-        {"active": True},
+        )
     )
     bind.execute(sa.text(
         "UPDATE inventorylayer SET location_id = ("
@@ -103,20 +102,18 @@ def upgrade() -> None:
     bind.execute(
         sa.text(
             "INSERT INTO stocklocation (tenant_id, code, name, type, is_active) "
-            "SELECT id, 'GODOWN', 'Customer Goods Godown', 'customer_custodial', :active "
+            "SELECT id, 'GODOWN', 'Customer Goods Godown', 'customer_custodial', TRUE "
             "FROM tenant WHERE business_model = 'manufacturing' "
             "AND id NOT IN (SELECT tenant_id FROM stocklocation WHERE code='GODOWN')"
-        ),
-        {"active": True},
+        )
     )
     bind.execute(
         sa.text(
             "INSERT INTO stocklocation (tenant_id, code, name, type, is_active) "
-            "SELECT id, 'WIP', 'Work-in-Progress Floor', 'wip', :active "
+            "SELECT id, 'WIP', 'Work-in-Progress Floor', 'wip', TRUE "
             "FROM tenant WHERE business_model = 'manufacturing' "
             "AND id NOT IN (SELECT tenant_id FROM stocklocation WHERE code='WIP')"
-        ),
-        {"active": True},
+        )
     )
 
 

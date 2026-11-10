@@ -67,7 +67,9 @@
 | Multi-tenancy | One `Tenant` per business; every record carries `tenant_id`; queries scope to it; central posting service double-checks account ownership |
 | Auth | JWT bearer **and** HttpOnly cookie; CSRF on cookie path; bcrypt password hashing |
 | Roles | `owner | admin | accountant | viewer` (CHECK-constrained at DB) |
-| Storage | SQLite (dev) → Postgres (prod) via SQLModel; **Alembic** migrations are the schema source of truth (`create_all()` still bootstraps a fresh dev DB; installers run `alembic upgrade head` on launch) |
+| Storage | SQLite (dev) → Postgres (prod) via SQLModel; **Alembic** is the schema source of truth (head `0091_plc_shop_floor`). `create_all()` still bootstraps a fresh dev DB; installers run `alembic upgrade head` on launch. CI upgrades an empty Postgres 16 and runs `scripts/check_alembic.py` |
+| Dates | Screens, print, Save PDF, and server PDFs show **`dd-mmm-yy`** (e.g. `11-Oct-26`). APIs and date inputs stay ISO `YYYY-MM-DD` |
+| Hosting | Desktop, Compose, and script installers are first-class. Vercel is previews. Paying-tenant host (after Epic #416 Waves A–B) is DigitalOcean App Platform in `sgp1`. Queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md) |
 | Reports | Live from `JournalEntry`; closed periods read materialised `AccountBalance` (**ISA 230** audit documentation) |
 | API surface | 80+ endpoints, mounted twice at `/api/*` and `/api/v1/*` |
 
@@ -1868,13 +1870,15 @@ Auto-seeded on signup. 22 accounts across the five standard types:
 | `0008_sequence_counter` | Commit B | `SequenceCounter` for atomic doc numbering; backfills existing tenants at `max(existing)+1` |
 | `0009_login_attempts` | Commit C | `LoginAttempt` for DB-backed throttle |
 | `0010_business_model` | V2.1 | `Tenant.business_model` + `Tenant.enabled_modules` + `Account.is_memo` |
-| `0011_stock_locations` | V2.2 | `StockLocation` + `StockMovement` + `InventoryLayer.location_id`/`owner_customer_id`/`lot_no`; backfills `MAIN` per tenant and `GODOWN`/`WIP` for manufacturing |
+| `0011_stock_locations` | V2.2 | `StockLocation` + `StockMovement` + `InventoryLayer.location_id`/`owner_customer_id`/`lot_no`; backfills `MAIN` per tenant and `GODOWN`/`WIP` for manufacturing. `is_active` is inserted as SQL `TRUE` so empty Postgres 16 does not reject integer `1` (#422) |
 | `0012_bom_rate_plans` | V2.3 | `BomHeader`, `BomLine`, `RatePlan`, `CustomerRatePlan` |
 | `0013_grn_production_order` | V2.4 | `GoodsReceiptNote`, `GRNLine`, `ProductionOrder` (with state-machine CHECK) |
 | telecom franchise (V3) | V3.1–3.5 | 23 `tc_*` tables (`models_telecom.py`); `Tenant.business_model` CHECK extended with `telecom_franchise` |
 | user/team (V3.6) | V3.6 | `User.phone`/`avatar_url`/`must_change_password`/`created_at`/`last_login_at` columns + `UserInvite` table |
 
 All migrations are idempotent (check inspector before `create_table` / `add_column`), so they can safely be re-run on a fresh-baseline DB. In dev (`SCHEMA_BOOTSTRAP=create_all`) new tables are auto-created; new columns on existing tables are added with a one-shot `ALTER TABLE` (SQLite-safe).
+
+**Hygiene (Nov 2026).** Current head is `0091_plc_shop_floor`. `backend/scripts/check_alembic.py` fails CI if a second head appears or if a new numeric prefix is duplicated. Prefixes `0023`, `0024`, `0025`, and `0027` each exist twice and are grandfathered — do not add another file with those numbers. Boolean columns in raw SQL must use the literal `TRUE`/`FALSE`, not a bound Python bool.
 
 | `0014_credit_notes` | G-02 | `CreditNote`, `CreditNoteLine` |
 | `0015_fixed_assets` | G-05 | `FixedAsset`, `DepreciationEntry` |
@@ -2099,8 +2103,9 @@ All printouts render in **Courier New**, black-and-white, no background fills �
 
 | Helper | Input | Output |
 |--------|-------|--------|
-| `fmtDate(str)` | ISO string `"2026-06-20"` or datetime `"2026-06-20T…"` | `"20-06-26"` |
-| `fmtDateJs(date)` | JS `Date` object | `"20-06-26"` |
+| `fmtDate(str)` | ISO string `"2026-06-20"` or datetime `"2026-06-20T…"` | `"20-Jun-26"` |
+| `fmtDateJs(date)` | JS `Date` object | `"20-Jun-26"` |
+| `fmtDateTime(str)` | ISO datetime | `"20-Jun-26 14:05"` |
 
 All 37+ date-bearing pages import and use these helpers.
 

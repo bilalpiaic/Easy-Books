@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-15",
+  "generated": "2026-10-11",
   "entries": [
     {
       "id": "tenant-simple",
@@ -244,7 +244,7 @@
       "title": "Textile processing unit",
       "kind": "tenant",
       "href": "/processing",
-      "explanation": "Grey-in / process / packed-out mill. Sales orders, grey inward lots, mending, kachi/pakki parchi, rejection outward, PPC stages, fresh dispatch, labor bills, grey settlement, and inspections. Customer-owned grey is custody stock until processed. Weighbridge tickets are pre-installed for the yard scale. Malaysia MyInvois is seeded on this demo.",
+      "explanation": "Grey-in / process / packed-out mill. Sales orders, grey inward lots, mending, kachi/pakki parchi, rejection outward, PPC stages, fresh dispatch, labor bills, grey settlement, and inspections. Customer-owned grey is custody stock until processed. Malaysia MyInvois is seeded on this demo.",
       "steps": [
         "Create a sales order, then grey-in a lot against it.",
         "Move the lot through PPC stages.",
@@ -253,7 +253,6 @@
       "tags": [
         "tenant",
         "processing",
-        "weighbridge",
         "inventory",
         "purchases",
         "localization"
@@ -266,7 +265,6 @@
         "inventory",
         "purchase_store",
         "textile_processing",
-        "weighbridge",
         "my_invois"
       ],
       "segment": "Processing",
@@ -470,8 +468,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -1322,8 +1319,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -1519,7 +1515,7 @@
       "title": "Month-end report pack",
       "kind": "workflow",
       "href": "/trial-balance",
-      "explanation": "Read the books in order: Trial Balance (tree with opening/period/closing) → Income Statement → Balance Sheet (RE-CUR synthetic equity) → Cash Flow. Comparison mode (compare_start/end) flattens to current vs prior. PrintHeader landscape is used on wide tables; dates always fmtDate (dd-mm-yy).",
+      "explanation": "Read the books in order: Trial Balance (tree with opening/period/closing) → Income Statement → Balance Sheet (RE-CUR synthetic equity) → Cash Flow. Comparison mode (compare_start/end) flattens to current vs prior. PrintHeader landscape is used on wide tables; dates always fmtDate (dd-mmm-yy).",
       "steps": [
         "Set the date range (presets follow fiscal_year_start and week_start_day).",
         "Trial Balance — drill a leaf into the GL.",
@@ -1805,11 +1801,11 @@
       "title": "Print vs Save PDF",
       "kind": "workflow",
       "href": "/trial-balance",
-      "explanation": "Every Print control has a Save PDF beside it. Print uses the browser dialog and a black-and-white Courier (dot-matrix) stylesheet for low-ink paper. Save PDF builds a formatted A4 document (ruled tables, PrintHeader, filters/LOVs omitted, footer n / N) — not a screenshot of the live UI. Server WeasyPrint PDFs remain on document Download PDF where that engine is wired.",
+      "explanation": "Every Print control has a Save PDF beside it. Print uses the browser dialog and a black-and-white Courier (dot-matrix) stylesheet for low-ink paper. Save PDF snapshots the on-screen cream/gold layout (html-to-image + jsPDF) so the file matches what you see. Server WeasyPrint PDFs remain on document Download PDF where that engine is wired.",
       "steps": [
         "Open any report or voucher with Print in the toolbar.",
-        "Print — confirm the preview is monochrome Courier with no filter chrome.",
-        "Save PDF — the download is a formatted A4 document with page numbers when it spans pages.",
+        "Print — confirm the preview is monochrome Courier.",
+        "Save PDF — the download keeps on-screen colours, type, and cards.",
         "On an invoice, Download PDF (if shown) is the server template, distinct from Save PDF."
       ],
       "tags": [
@@ -1839,7 +1835,7 @@
       "title": "Login",
       "kind": "screen",
       "href": "/login",
-      "explanation": "Email + password into a tenant. Demo companies all use password demo1234. Forgot-password always returns a generic confirmation; demo accounts never receive mail. Try demo is hidden when ALLOW_DEMO_LOGIN=false. Standalone installs lock the whole copy (login and signup) after the 15-day trial; files are not deleted.",
+      "explanation": "Email + password into a tenant. Demo companies all use password demo1234. Forgot-password always returns a generic confirmation; demo accounts never receive mail. Try demo is hidden when ALLOW_DEMO_LOGIN=false.",
       "steps": [
         "Enter the tenant owner email.",
         "Password demo1234 on every seeded demo.",
@@ -5773,8 +5769,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -5793,8 +5788,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -5813,8 +5807,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -5834,8 +5827,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"
@@ -7308,7 +7300,7 @@
       "title": "Invoice print",
       "kind": "form",
       "href": "/invoices",
-      "explanation": "Printable invoice using the Studio print template (or built-in). Dates fmtDate dd-mm-yy; IAS 1.49 company block from Settings.",
+      "explanation": "Printable invoice using the Studio print template (or built-in). Dates fmtDate dd-mmm-yy; IAS 1.49 company block from Settings.",
       "tags": [
         "sales",
         "studio"
@@ -8562,8 +8554,7 @@
       ],
       "tenants": [
         "manufacturing",
-        "spinning",
-        "processing"
+        "spinning"
       ],
       "modules": [
         "weighbridge"

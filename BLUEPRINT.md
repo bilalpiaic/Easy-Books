@@ -10,7 +10,9 @@
 > - [`WORKFLOW.md`](./WORKFLOW.md) — narrative walkthroughs of each cycle.
 > - In-app `/guide` and `/workflow` — interactive equivalents.
 >
-> **Last updated:** 2026-10-10 · **Branch:** `main`
+> **Last updated:** 2026-11-10 · **Branch:** `main` (app **3.1.13**)
+>
+> Production hosting is [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) (Waves A–D). Schema head is Alembic `0091_plc_shop_floor`. Human-visible dates are `dd-mmm-yy`. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 >
 > Add-ons grouping: [`docs/ADDONS.md`](./docs/ADDONS.md).
 
@@ -1758,7 +1760,7 @@ In dark mode the nav vars flip to cream/gold on charcoal so the header and sideb
 | `0008_sequence_counter` | B | SequenceCounter (backfills `max+1` per tenant) |
 | `0009_login_attempts` | C | LoginAttempt |
 | `0010_business_model` | V2.1 | Tenant.business_model + enabled_modules; Account.is_memo |
-| `0011_stock_locations` | V2.2 | StockLocation, StockMovement; InventoryLayer.location_id/owner_customer_id/lot_no; seeds MAIN per tenant + GODOWN/WIP for manufacturing |
+| `0011_stock_locations` | V2.2 | StockLocation, StockMovement; InventoryLayer.location_id/owner_customer_id/lot_no; seeds MAIN per tenant + GODOWN/WIP for manufacturing. Boolean backfill uses SQL `TRUE` (a bound Python `True` becomes integer `1` on some drivers and fails Postgres `BOOLEAN`, #422) |
 | `0012_bom_rate_plans` | V2.3 | BomHeader, BomLine, RatePlan, CustomerRatePlan |
 | `0013_grn_production_order` | V2.4 | GoodsReceiptNote, GRNLine, ProductionOrder (with state-machine CHECK) |
 | Various (named) | G-02…G-16 | CreditNote, FixedAsset, PurchaseOrder, AnalyticAccount, DeferredRevenueSchedule, Tenant.cost_method, Budget, Invoice.payment_link_url, DebitNote, CustomerAdvance, VendorAdvance |
@@ -1795,7 +1797,7 @@ These are the rules that **must not** be violated. Tests fail if they are.
 
 - **404 backend tests** (pytest). Cover: posting invariants, RBAC, multi-tenant isolation, multi-currency math, FX inverse fallback, period close, payment allocations, idempotency, CSRF, login throttle, sequence counters, stock locations + movements, BoM versioning, RatePlan + assignment, GRN custodial flow, PO full lifecycle, manufacturing reports, user rights/permissions, commissions, promo rules, customer/vendor statement balance arithmetic.
 - **Frontend type-check:** `cd frontend && npx tsc --noEmit` is the canonical type gate.
-- **E2E:** Playwright is on roadmap.
+- **E2E:** Playwright (`.github/workflows/e2e.yml`). Migration hygiene: `backend/scripts/check_alembic.py` plus `alembic upgrade head` on empty Postgres 16 in CI.
 
 Run:
 ```bash
@@ -1808,12 +1810,13 @@ cd frontend && npx tsc --noEmit                  # type-check
 
 ## 18. DEPLOYMENT
 
-See [`DEPLOYMENT.md`](./DEPLOYMENT.md). Quick form:
+Three install shapes stay supported: desktop (Electron), Docker Compose, and the script installers. See [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md).
 
-- Backend → Vercel serverless function (or any ASGI host).
-- Frontend → Vercel static + edge functions.
-- DB → Vercel Postgres / Neon / Supabase.
-- Env vars to set in production: `DATABASE_URL`, `JWT_SECRET_KEY`, `APP_ENV=production`, `FRONTEND_ORIGIN`, `NEXT_PUBLIC_API_URL`.
+[`DEPLOYMENT.md`](./DEPLOYMENT.md) documents the **Vercel + Neon preview** path. It is not the paying-tenant host. Epic #416 Wave C targets **DigitalOcean App Platform in `sgp1`**: Next.js `web`, FastAPI `api`, ARQ `worker`, and a one-shot migrate job (`alembic upgrade head`). Managed Postgres 16, Valkey, and Spaces sit in the same region. Do not start that host until Wave A (trust) and Wave B (multi-replica) are green — see [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+
+CI (`.github/workflows/ci.yml`) runs backend pytest, a Postgres subset, `alembic upgrade head` on empty Postgres 16, `scripts/check_alembic.py`, frontend lint/test/typecheck/`next build` on **Node 24**, and the Capacitor scaffold.
+
+Env vars a production-labelled process must set once Wave A lands: `DATABASE_URL`, `JWT_SECRET_KEY` (startup abort if missing), `APP_ENV=production`, `SEED_DEMO=false`, `ALLOW_DEMO_LOGIN=false`, `REQUIRE_OWNER_TOTP=true`. Desktop and Compose keep today’s demo-friendly defaults.
 
 ### 18.1 Release Pipeline
 
@@ -1856,7 +1859,7 @@ Stage 3 (publish):
 ## 18.1. DEMO DATA & SEEDING
 
 **Automatic Demo Tenants (on first run):**
-- On database init (`db.py`), eight demo tenants are auto-created, one per business model. `dev.sh` seeds each with 50+ records per entity type:
+- On database init (`db.py`), nine demo tenants are auto-created, one per business model. `dev.sh` seeds each with 50+ records per entity type:
   - `demo.simple@easy-books.app` (Simple model)
   - `demo.services@easy-books.app` (Services model)
   - `demo.trader@easy-books.app` (Trader model)
@@ -1865,6 +1868,7 @@ Stage 3 (publish):
   - `demo.pra@easy-books.app` (PRA e-Invoice model)
   - `demo.hospital@easy-books.app` (Healthcare / Hospital model — 50 patients, 5 doctors, 4 wards, 200 OPD tokens, 20 IPD admissions, 80 lab orders)
   - `demo.spinning@easy-books.app` (Yarn Spinning model — spin lots, bale receipts, stages, cones, waste, dispatches with GL)
+  - `demo.processing@easy-books.app` (Textile Processing — grey inward / processing floor; Weighbridge pre-installed)
   - All use password: `demo1234`
 - Each demo tenant has a Chart of Accounts, sequence counters, and stock locations pre-seeded.
 
@@ -1893,7 +1897,7 @@ Stage 3 (publish):
 
 ## 19. OPEN ITEMS & ROADMAP
 
-> **2026-09-06:** Tenant Studio (#369 / PRs #377–#383) and mill Weighbridge (#384 / #387) are on `main`. Alembic is the schema source of truth. Remaining production-launch work is **ops secrets** (Stripe / Neon PITR / S3) and GitHub issue-close hygiene — not product forks. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+> **2026-11-10:** Industry modules, Studio, Weighbridge, and country packs are on `main`. Alembic head is `0091_plc_shop_floor`. The open queue is Epic **#416** (trust → multi-replica → App Platform pilot in `sgp1` → GA). The September 2026 “set Stripe/Neon secrets on Vercel” plan is superseded. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 ### Sprint 1–6 Shipped ✅
 
@@ -2038,7 +2042,7 @@ New `WidgetDef.defaultOnGrid: boolean` field gates Add-panel discoverability. He
 | **Section Hub Pages** | `/receivable`, `/payable`, `/inventory`, `/banking` — generic `HubPage` renderer driven by `hubConfigs`; band components `AgingBand`, `LowStockBand`, `AccountListBand`; sidebar section headers navigate to hub; `TITLE_MAP` in `(dashboard)/layout.tsx` |
 | **Collapsible sidebar** | 3-state (collapsed / open / pinned) via `localStorage`; hover expands with tooltip nav panel; auto-pin on wide screens; backdrop excludes `top-12` header; z-index layering corrected |
 | **3-mode voucher form** | New Entry supports Journal / Payment (CP/BP) / Receipt (CR/BR); mode-specific Cash/Bank GL pickers; JV prefix auto-applies per mode; distinct PV/RV print templates |
-| **Print system overhaul** | Dot-matrix B&W format; `dd-mm-yy` date format via `fmtDate()`/`fmtDateJs()` across 37+ files; dynamic `@page { size: A4 landscape }` injection in `PrintHeader` via `useEffect`; print hygiene (filter UI, pagination, sort, action cols, checkboxes all `print:hidden`); currency prefix in column headers only; negative amounts as `(1,234.56)`; `whitespace-nowrap` on Date/JV# cells; voucher type badges removed |
+| **Print system overhaul** | Dot-matrix B&W format; `dd-mmm-yy` date format via `fmtDate()`/`fmtDateJs()` across 37+ files; dynamic `@page { size: A4 landscape }` injection in `PrintHeader` via `useEffect`; print hygiene (filter UI, pagination, sort, action cols, checkboxes all `print:hidden`); currency prefix in column headers only; negative amounts as `(1,234.56)`; `whitespace-nowrap` on Date/JV# cells; voucher type badges removed |
 
 ### Sprint 19 Shipped ✅ (Healthcare / Hospital Track V4)
 

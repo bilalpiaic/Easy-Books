@@ -2,7 +2,9 @@
 
 > A comprehensive guide to using Easy-Books for double-entry accounting, compliant with **IAS/IFRS standards**.
 
-**Last updated:** 2026-10-10 · **Version:** 5.3.0
+**Last updated:** 2026-11-10 · **App version:** 3.1.13
+
+Dates you see on screen, in print, in Save PDF, and on invoice/bill/lab PDFs use **`dd-mmm-yy`** (for example `11-Oct-26`). Date pickers and saved data stay `YYYY-MM-DD`. The app runs as a Windows/macOS desktop install, a Docker Compose office server, or a one-click script installer. A hosted pilot (invite-only, Singapore) is planned after the security work in the project roadmap; it does not change how you post invoices today.
 
 ---
 
@@ -1265,7 +1267,7 @@ Orientation is applied automatically — no manual page-setup is required.
 
 ### 24.3 Date Format
 
-All dates are displayed as **`dd-mm-yy`** (e.g. `20-06-26` for 20 June 2026) across the entire system — both on-screen and in print. This applies to table cells, report subtitles, print headers, statement period labels, and CSV exports.
+All dates are displayed as **`dd-mmm-yy`** (e.g. `20-Jun-26` for 20 June 2026) across the entire system — on-screen, in print, and in Save PDF. This applies to table cells, report subtitles, print headers, statement period labels, invoice/bill PDFs, and CSV exports.
 
 ### 24.4 Amount Display
 

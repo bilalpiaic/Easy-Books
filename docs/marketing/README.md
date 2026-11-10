@@ -2,6 +2,8 @@
 
 Narrated pictograph presentation, voiceover script, and social copy for commercial outreach.
 
+The slide deck and overview video describe the product surface (double-entry, verticals, local install). They do not describe the November 2026 hosting programme. For that, use [`../ROADMAP.md`](../ROADMAP.md) and [`../PRESENTATION.md`](../PRESENTATION.md). On-screen dates in the app are now `dd-mmm-yy`.
+
 ## Contents
 
 | Path | Purpose |

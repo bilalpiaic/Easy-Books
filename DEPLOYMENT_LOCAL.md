@@ -1,6 +1,6 @@
 # Easy-Books — Local / Commercial Deployment Options
 
-> Companion to [`DEPLOYMENT.md`](./DEPLOYMENT.md) (cloud/Vercel). This document covers shipping
+> Companion to [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel preview path) and [`docs/ROADMAP.md`](./docs/ROADMAP.md) (Epic #416 — future App Platform pilot in Singapore). This document covers shipping
 > Easy-Books as a product an SME runs **on their own machine or office server** — data on-premise,
 > works offline, no per-seat cloud subscription. (The **Manager.io / QuickBooks Desktop** model.)
 >
@@ -388,7 +388,7 @@ and serves `GET /docs → 200`. Build artifacts (`backend/build`, `backend/dist`
 - **Section Hub Pages** — `/receivable`, `/payable`, `/inventory`, `/banking` command-centre views
 - **Collapsible sidebar** — 3-state (collapsed/open/pinned), hover tooltip nav, auto-pin on wide screens
 - **3-mode voucher form** — Journal / Payment (CP/BP) / Receipt (CR/BR) with auto-prefixed JV numbers
-- **Print system overhaul** — dot-matrix B&W, `dd-mm-yy` dates, correct portrait/landscape per page, `(amount)` negatives, `whitespace-nowrap` column alignment, no redundant voucher-type badges
+- **Print system overhaul** — dot-matrix B&W, `dd-mmm-yy` dates, correct portrait/landscape per page, `(amount)` negatives, `whitespace-nowrap` column alignment, no redundant voucher-type badges
 
 ### Building the installers (Tasks 5–9 — on the target OS)
 electron-builder does **not** cross-compile signed installers, so each installer is built on its

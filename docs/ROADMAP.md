@@ -1,14 +1,39 @@
 # Easy-Books — Development Roadmap
 
-_Last reviewed: 2026-10-06. No open GitHub issues. `main` is through PR #411._
+_Last reviewed: 2026-11-10. Product code through the mill, Studio, localization, and desktop installer work is on `main` (app version **3.1.13**). The open queue is production hosting, not new industry modules._
 
 ## Status summary
 
-**Code is caught up.** v5, v6 growth A/B, entitlements/Studio (#370–#376), the SOTA speed pack (PRs #395–#397), Weighbridge (#391), UK MTD + Malaysia MyInvois (#306, PR #405), the Capacitor shell (#307, PR #407), and the SOC 2 evidence catalogue (#309, PR #406) are on `main`. GitHub has nothing left open.
+**What is shipped.** v5 IFRS + country packs, v6 growth A/B, entitlements/Studio (#370–#376), Weighbridge (#391), UK MTD + Malaysia MyInvois (#306), the Capacitor shell (#307), and the SOC 2 evidence catalogue (#309) are on `main`. Nine demo tenants, dual-home dashboards (layout schema v4), and Node 24 images are current. Human-visible dates are `dd-mmm-yy`.
 
-**Remaining launch work is host configuration, not a branch.** Stripe live keys, S3 uploads, Neon point-in-time recovery, and `REQUIRE_OWNER_TOTP=true` / `ALLOW_DEMO_LOGIN=false` / `SEED_DEMO=false` on the Vercel backend. Checklist: [production launch plan](superpowers/plans/2026-09-06-production-launch.md). Do not reopen #307, #308 (declarative marketplace only), or #309.
+**What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) — Production SaaS: trust, multi-replica, thin host. Child issues **#418–#432** are the build order. Do not treat Vercel + Neon as the paying-tenant host. The pilot host, once Waves A and B are green, is DigitalOcean App Platform in **`sgp1`** (web, API, ARQ worker, migrate job, Managed Postgres 16, Valkey, Spaces). Desktop, Compose, and script installers stay first-class on every change.
 
-**v6 Growth Track [#298](https://github.com/bilalpiaic/Easy-Books/issues/298):** A + B largely **landed on `main`** (PRs #323–#351). Do not treat the table below as a build queue until Wave 0 closes shipped issues. C (platforms/GTM) is now #369, not more modules.
+The September 2026 [production launch plan](superpowers/plans/2026-09-06-production-launch.md) (Stripe live keys, Vercel backend, Neon PITR) is **superseded** by #416. Stripe stays dormant; card checkout at GA is Paddle (#431). Do not reopen #307, #308 (declarative marketplace only), or #309.
+
+### Wave A — Trust (start here)
+
+| Issue | Title | Status |
+|-------|-------|--------|
+| **#422** | Alembic upgrades an empty Postgres 16 to one head | **In progress** — `0011_stock_locations` boolean inserts use SQL `TRUE`; CI gate `backend/scripts/check_alembic.py` (one head; duplicate prefixes `0023`/`0024`/`0025`/`0027` grandfathered). Still open: `lock_timeout`, drift gate as a hard fail |
+| **#421** | Cross-tenant isolation suite (id routes + create FKs) on Postgres | Open |
+| **#420** | One signed Stripe webhook; no silent paid upgrades | Open |
+| **#419** | Fail-closed production defaults (demo login, seed, TOTP, JWT secret) | Open |
+| **#418** | Authenticated logos, avatars, and PDFs | Open |
+| **#423** | Node 24 in CI and images | **Shipped on `main`** — `node:24-alpine` and workflow `node-version: "24"` |
+
+### Wave B — Multi-replica (after A)
+
+#424 pool + `APP_ROLE` + migrations off API boot · #425 background jobs once per cluster · #426 one object-storage layer · #427 live/ready probes, Redis limits, real client IPs · #428 encrypt integration secrets, SSRF guard, no self-update on SaaS.
+
+### Wave C — Pilot (after B)
+
+#429 App Platform in `sgp1` · #430 invite-only ops, healthcare API kill switch, desktop tenant import · #431 Paddle Merchant of Record.
+
+### Wave D — GA (after a quiet pilot)
+
+#432 RLS, open signup, refresh tokens, export/delete. Not a launch blocker.
+
+**v6 Growth Track [#298](https://github.com/bilalpiaic/Easy-Books/issues/298):** A + B **landed on `main`** (PRs #323–#351). The table below is history, not a build queue.
 
 **Complete:** **v5 Competitive Track** — [#254](https://github.com/bilalpiaic/Easy-Books/issues/254) (IFRS + tax packs + SaaS harden). All children #255–#271 shipped.
 

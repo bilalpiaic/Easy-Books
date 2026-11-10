@@ -1,6 +1,8 @@
 # Easy-Books — Cloud Deployment Guide
 
-> **This document covers cloud / SaaS deployment (Vercel + Neon Postgres).**
+> **November 2026 — read this first.** Vercel + Neon below is the **preview and historical serverless path**. It is not the paying-tenant host. [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) locks the pilot to **DigitalOcean App Platform in `sgp1`** (Next.js web, FastAPI API, ARQ worker, Alembic migrate job, Managed Postgres 16, Valkey, Spaces) after Wave A (trust) and Wave B (multi-replica) are green. See [`docs/ROADMAP.md`](./docs/ROADMAP.md). Do not point production DNS at the Vercel projects while those waves are open. Desktop, Compose, and script installers are unchanged — [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md).
+
+> **This document covers the Vercel + Neon preview path.**
 > For on-premise and self-hosted options, see [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md):
 > - **Script installer** — one-click, no Docker/Python/Node required
 > - **Docker Compose** — team/office LAN server; `docker compose up -d --build`

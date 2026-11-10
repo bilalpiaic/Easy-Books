@@ -3,6 +3,8 @@
 Short operator handbook for the dual-home dashboard and tenant segments.
 For the full product guide see [USER_GUIDE.md](./USER_GUIDE.md) (§9.1 Dual Home Dashboards).
 
+Dates on both homes, on print, and on Save PDF read as `dd-mmm-yy` (for example `11-Oct-26`). Changing the home does not change how amounts post to the ledger.
+
 ---
 
 ## Two homes: Financial and Operations

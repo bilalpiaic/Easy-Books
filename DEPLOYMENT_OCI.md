@@ -1,5 +1,7 @@
 # Easy-Books — Oracle Cloud Infrastructure Deployment
 
+> Optional VM path using the same Compose stack as an office server. It is **not** the locked pilot host. Epic #416 targets DigitalOcean App Platform in `sgp1` after Waves A and B ([`docs/ROADMAP.md`](./docs/ROADMAP.md)).
+
 This guide deploys Easy-Books on an OCI Compute VM using the production Docker Compose stack:
 
 ```text
