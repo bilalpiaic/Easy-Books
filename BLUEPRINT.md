@@ -98,7 +98,6 @@ The system is designed so every financial number on every screen is **derived li
 ```
 Easy-Books/
 ├── README.md, BLUEPRINT.md, WORKFLOW.md, DEPLOYMENT.md, CLAUDE.md
-├── server.js, public/        ← legacy reference implementation (Express)
 ├── dev.sh                    ← one-shot launcher (backend :8000 + frontend :3000)
 ├── backend/
 │   ├── main.py               ← FastAPI bootstrap, middleware, router wiring, /api/v1 aliases
