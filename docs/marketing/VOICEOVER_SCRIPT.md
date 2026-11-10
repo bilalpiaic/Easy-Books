@@ -8,7 +8,7 @@ _Generated from 12 slides._
 
 - Double-entry bookkeeping for SMEs — with industry depth
 - FastAPI · Next.js · IFRS-aligned · Multi-tenant
-- Desktop · Docker · Cloud (Vercel + Neon)
+- Desktop · Docker · pilot host DigitalOcean Singapore (Vercel is preview only)
 
 > Welcome to Easy-Books — modern double-entry bookkeeping built for growing SMEs. One product that combines familiar accounting with deep industry workflows, IFRS worksheets, and an agentic AI assistant.
 

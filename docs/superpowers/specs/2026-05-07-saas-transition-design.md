@@ -1,7 +1,7 @@
 # Design Spec: Multi-Tenant SaaS Transition
 
 **Date:** 2026-05-07  
-**Status:** Draft  
+**Status:** Superseded. Multi-tenancy shipped. Current hosting direction is [`docs/ROADMAP.md`](../../ROADMAP.md).  
 **Topic:** Transitioning Easy-Books from a single-tenant prototype to a multi-tenant SaaS platform.
 
 ## 1. Overview

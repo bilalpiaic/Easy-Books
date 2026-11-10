@@ -12,7 +12,7 @@
 >
 > **Last updated:** 2026-11-10 · **Branch:** `main` (app **3.1.13**)
 >
-> Production hosting is [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) (Waves A–D). Schema head is Alembic `0091_plc_shop_floor`. Human-visible dates are `dd-mmm-yy`. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+> Application Waves A–D are on `main`. Epic [#416](https://github.com/bilalpiaic/Easy-Books/issues/416) stays open for the App Platform app, a Paddle seller, and soak flags. Schema head is Alembic `0092_saas_waves`. Human-visible dates are `dd-mmm-yy`. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 >
 > Add-ons grouping: [`docs/ADDONS.md`](./docs/ADDONS.md).
 
@@ -815,7 +815,7 @@ All endpoints are mounted at `/api/*` and (transparently) at `/api/v1/*` for SDK
 | `GET /patient-statement/{id}` | Full financial statement for one patient |
 
 ### Admin (`/api/admin`)
-- `POST /demo/seed` *(admin+)* — load all 8 demo tenants with full mock data. `DELETE /demo/seed` — remove demo data.
+- `POST /demo/seed` *(admin+)* — load all 9 demo tenants with full mock data. `DELETE /demo/seed` — remove demo data.
 
 ### AI Financial Assistant (`/api/ai`)
 
@@ -1812,11 +1812,11 @@ cd frontend && npx tsc --noEmit                  # type-check
 
 Three install shapes stay supported: desktop (Electron), Docker Compose, and the script installers. See [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md).
 
-[`DEPLOYMENT.md`](./DEPLOYMENT.md) documents the **Vercel + Neon preview** path. It is not the paying-tenant host. Epic #416 Wave C targets **DigitalOcean App Platform in `sgp1`**: Next.js `web`, FastAPI `api`, ARQ `worker`, and a one-shot migrate job (`alembic upgrade head`). Managed Postgres 16, Valkey, and Spaces sit in the same region. Do not start that host until Wave A (trust) and Wave B (multi-replica) are green — see [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+[`DEPLOYMENT.md`](./DEPLOYMENT.md) documents the **Vercel + Neon preview** path. It is not the paying-tenant host. The pilot spec is [`deploy/digitalocean/app.yaml`](./deploy/digitalocean/app.yaml): DigitalOcean App Platform in `sgp1` with Next.js `web`, FastAPI `api`, ARQ `worker`, and a one-shot migrate job (`alembic upgrade head`). Managed Postgres 16, Valkey, and Spaces sit in the same region. Waves A and B are closed; creating the app is [#429](https://github.com/bilalpiaic/Easy-Books/issues/429). See [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 CI (`.github/workflows/ci.yml`) runs backend pytest, a Postgres subset, `alembic upgrade head` on empty Postgres 16, `scripts/check_alembic.py`, frontend lint/test/typecheck/`next build` on **Node 24**, and the Capacitor scaffold.
 
-Env vars a production-labelled process must set once Wave A lands: `DATABASE_URL`, `JWT_SECRET_KEY` (startup abort if missing), `APP_ENV=production`, `SEED_DEMO=false`, `ALLOW_DEMO_LOGIN=false`, `REQUIRE_OWNER_TOTP=true`. Desktop and Compose keep today’s demo-friendly defaults.
+A production-labelled process requires `DATABASE_URL`, `JWT_SECRET_KEY` (startup aborts if it is missing), `APP_ENV=production`, `SEED_DEMO=false`, `ALLOW_DEMO_LOGIN=false`, and `REQUIRE_OWNER_TOTP=true`. Desktop and Compose keep the demo-friendly defaults. `SIGNUP_ENABLED` defaults off in production. Healthcare stays off in SaaS with `DISABLED_MODULES=healthcare` until a hospital contract exists.
 
 ### 18.1 Release Pipeline
 
@@ -1897,7 +1897,7 @@ Stage 3 (publish):
 
 ## 19. OPEN ITEMS & ROADMAP
 
-> **2026-11-10:** Industry modules, Studio, Weighbridge, and country packs are on `main`. Alembic head is `0091_plc_shop_floor`. The open queue is Epic **#416** (trust → multi-replica → App Platform pilot in `sgp1` → GA). The September 2026 “set Stripe/Neon secrets on Vercel” plan is superseded. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+> **2026-11-10:** Industry modules, Studio, Weighbridge, and country packs are on `main`. Alembic head is `0092_saas_waves`. Application Waves A–D are on `main`. Epic **#416** stays open for the App Platform app in `sgp1`, a Paddle seller, and the soak flags. The September 2026 “set Stripe/Neon secrets on Vercel” plan is superseded. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 ### Sprint 1–6 Shipped ✅
 

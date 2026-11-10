@@ -17,8 +17,9 @@
 | Two PCs use the same SQLite file at the same time | **No.** That corrupts the database. The instance lock refuses the second writer. |
 
 Always-on accounting needs a machine that stays powered: a desktop left on,
-a NAS/mini-PC with Docker ([Path C](./DEPLOYMENT_LOCAL.md)), or hosted Postgres
-([`DEPLOYMENT.md`](./DEPLOYMENT.md)). A Drive folder cannot replace that.
+a NAS/mini-PC with Docker ([Path C](./DEPLOYMENT_LOCAL.md)), or the App Platform
+pilot in [`docs/ROADMAP.md`](./docs/ROADMAP.md). [`DEPLOYMENT.md`](./DEPLOYMENT.md)
+is the Vercel preview path. A Drive folder cannot replace a host.
 
 ---
 

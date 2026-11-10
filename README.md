@@ -12,10 +12,10 @@ The product on `main` is a full SME ledger: nine business models, installable ad
 
 | Wave | Intent | State |
 |---|---|---|
-| **A — Trust** | Fail-closed production defaults, authenticated files, one signed billing webhook, tenant-isolation tests, Alembic that upgrades an empty Postgres 16 | In progress. `0011_stock_locations` now inserts booleans as SQL `TRUE` (Postgres rejects a bound `1`). CI runs `backend/scripts/check_alembic.py` (one head; prefixes `0023`/`0024`/`0025`/`0027` are grandfathered). |
-| **B — Multi-replica** | Pool settings, schedulers once per cluster, one object store, Redis limits, encrypted integration secrets | Parked until Wave A is green |
-| **C — Pilot** | DigitalOcean App Platform in `sgp1` (web, API, worker, migrate job). Invite-only. Healthcare API off. Paddle for card checkout; Stripe stays dormant | Parked |
-| **D — GA** | RLS, open signup, refresh tokens, export/delete | Parked until the pilot is quiet |
+| **A — Trust** | Fail-closed production defaults, authenticated files, one signed billing webhook, tenant-isolation tests, Alembic that upgrades an empty Postgres 16 | Closed (#418–#423). `0011` inserts booleans as SQL `TRUE`. CI runs `backend/scripts/check_alembic.py`. |
+| **B — Multi-replica** | Pool settings, schedulers once per cluster, one object store, Redis limits, encrypted integration secrets | Closed (#424–#428) |
+| **C — Pilot** | DigitalOcean App Platform in `sgp1` (web, API, worker, migrate job). Invite-only. Healthcare API off. Paddle for card checkout; Stripe stays dormant | Application closed (#430, #470, #471). Creating the app (#429) and a Paddle sandbox purchase (#431) are still operational |
+| **D — GA** | RLS, open signup, refresh tokens, export/delete | Code is on `main` with the flags off. #432 stays open until soak |
 
 Runtime already on Node 24 LTS (`frontend/Dockerfile`, GitHub Actions). Human-visible dates are `dd-mmm-yy` (for example `11-Oct-26`) via `fmtDate` / `fmtDateJs` and `backend/services/display_dates.py`. APIs and `<input type="date">` stay ISO. Vercel + Neon in [`DEPLOYMENT.md`](./DEPLOYMENT.md) is the preview path, not the pilot host.
 

@@ -978,7 +978,7 @@ Pre-approval workflow for purchases (shown for Trader / Manufacturing / Telecom 
 
 ### 17.11 Online Payment Links & Email
 
-- **Payment Link** button on an invoice creates a Stripe Checkout session; the webhook marks the invoice paid automatically (requires `STRIPE_SECRET_KEY`)
+- **Payment Link** on an invoice creates a Stripe Checkout session only when `TENANT_CARD_PAYMENTS` is on. That flag defaults off, so a tenant's customer payments are not collected on the Easy-Books merchant account. The company's own subscription checkout is Paddle. The webhook marks the invoice paid when the flag and `STRIPE_SECRET_KEY` are set.
 - Marking an invoice **Sent** emails the customer, and team invites are emailed (requires SMTP env vars; silently skipped if unset)
 
 ### 17.12 Sales Returns (Credit Notes with stock)

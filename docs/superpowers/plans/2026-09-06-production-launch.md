@@ -1,5 +1,7 @@
 # Easy-Books production launch plan
 
+> **Superseded (2026-11-10).** Do not use this plan to choose a host or a card rail. Paying tenants are Epic #416: DigitalOcean App Platform in `sgp1`, Paddle for the company's subscription, Stripe dormant. Application Waves A–D are on `main`. See [`docs/ROADMAP.md`](../../ROADMAP.md). The notes below are the September 2026 board and are kept as history.
+
 **Date:** 2026-09-06  
 **Status:** Wave 1 product, the SOTA speed pack, #306–#307, and #309 are on `main` (through PR #411). Nothing is open on GitHub. Remaining launch work is **ops secrets** (Stripe/S3/Neon PITR) and flipping `REQUIRE_OWNER_TOTP=true` / `ALLOW_DEMO_LOGIN=false` / `SEED_DEMO=false` on Vercel.  
 **Audience:** ship paying tenants on the existing Vercel + Neon stack  

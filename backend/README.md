@@ -25,7 +25,7 @@ For one-shot dev (backend + frontend + demo seed together), use `./dev.sh` at th
 | `uv run pytest -v` | Verbose |
 | `uv run pytest tests/test_auth.py` | Single file |
 | `uv run pytest -k test_name` | Single test |
-| `PYTHONPATH=. uv run python -m scripts.seed_demo` | Seed all 8 demo tenants (one per business model, incl. PRA retail + hospital + yarn spinning) with 50+ records per entity: invoices, bills, payments, typed vouchers, 2 fiscal years of data, deferred-revenue origination, multiple users per tenant |
+| `PYTHONPATH=. uv run python -m scripts.seed_demo` | Seed all 9 demo tenants (one per business model, including PRA retail, hospital, yarn spinning, and textile processing) with 50+ records per entity: invoices, bills, payments, typed vouchers, 2 fiscal years of data, deferred-revenue origination, multiple users per tenant |
 | `PYTHONPATH=. uv run python -m scripts.autoseed_demo` | First-run demo loader — no-ops if any user exists or `SEED_DEMO=false` (used by installers) |
 | `PYTHONPATH=. uv run python -m scripts.extend_trial` | Restart the standalone trial clock for another 15 days (password prompted, or `--password` / `EB_EXTEND_TRIAL_PASSWORD`; Windows: `docs/Extend_Trial.bat`; macOS/Linux: `docs/Extend_Trial.sh`) |
 | `PYTHONPATH=. uv run python -m scripts.expire_trial` | QA force-expire the standalone trial clock (type `EXPIRE`, or `--yes`; Windows: `docs/Expire_Trial.bat`; macOS/Linux: `docs/Expire_Trial.sh`). Charges `~/.easy-books`, not `backend/`. A valid license still unlocks. |
@@ -45,7 +45,7 @@ backend/
 ├── models_telecom.py    # 23 tc_* tables for telecom_franchise
 ├── models_healthcare.py # 19 hc_* tables: patients, doctors, wards/beds, OPD/IPD, lab, procedures, store
 ├── db.py                # Engine, create_all, hierarchical default CoA (group skeleton + parented
-│                        #   leaves; posting to leaves only), 7 demo tenants, MODULE_REGISTRY
+│                        #   leaves; posting to leaves only), 9 demo tenants, MODULE_REGISTRY
 │                        #   (installable modules) + MODULES_BY_MODEL defaults
 ├── auth.py              # JWT (HS256) + bcrypt
 ├── routers/             # 61 domain routers

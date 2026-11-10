@@ -1,5 +1,7 @@
 # Easy-Books — state-of-the-art implementation plan
 
+> **Host decision superseded (2026-11-10).** The speed work below shipped. “One Vercel app, one Neon DB” is not the paying-tenant host. That decision is Epic #416 and [`docs/ROADMAP.md`](../../ROADMAP.md).
+
 **Date:** 2026-09-06  
 **Status:** Shipped on `main` — PR #395 (SQL hot paths), PR #396 (session bootstrap), PR #397 (indexes), PR #400 (Weighbridge). #306 / #307 / #309 also shipped afterwards (PRs #405–#407). Do not rebuild this plan. Ops secrets stay a host checklist.  
 **Locked:** one `main`, one Vercel app, one Neon DB. Client = `Tenant` row.  
