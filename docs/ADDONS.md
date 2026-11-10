@@ -124,7 +124,7 @@ Add-ons are **not** a second self-serve store. The Billing & plan tab (`/setting
 
 Horizontal Pro capabilities (payroll, manufacturing, purchases, AI, PLC) are **plan upgrades**, not à-la-carte SKUs.
 
-**SaaS:** Stripe Checkout changes the plan. Extra add-ons are invoiced and flagged `module_meta[id].entitled` by Easy-Books ops (`OPS_ADMIN_EMAILS`).
+**SaaS:** The company's own plan changes through Paddle when price ids are set. Production checkout with neither Paddle nor Stripe returns 503 and does not change the plan. Stripe stays dormant. `TENANT_CARD_PAYMENTS` defaults off, so the platform key is not used to collect a tenant's customer payments. Extra add-ons are invoiced and flagged `module_meta[id].entitled` by Easy-Books ops (`OPS_ADMIN_EMAILS`).
 
 **Standalone / on-prem:** Stripe self-upgrade is disabled. After invoice settlement, field staff issue an `EB1` license with required `plan` (`starter` / Basic, `pro`, or `enterprise`) and optional `addons`. At activation the operator **must select that same category** (lock screen, Settings → Install license, or `Activate_License` 1/2/3). Token and selection must match. Source of truth: `services/entitlements.py` (`PLAN_MODULES`, `ADDON_PRICE_*`) and `GET /api/billing/catalog`.
 

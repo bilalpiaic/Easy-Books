@@ -20,7 +20,7 @@ Easy-Books is different:
 - Installable industry packs — spinning, textile processing, healthcare, telecom, purchases & store
 - IFRS worksheets — consolidation, leases, revenue allocation, month-end close
 - Agentic AI that calls your live reports (not generic web answers)
-- Run desktop, Docker, or cloud (Vercel + Neon)
+- Run desktop, Docker, or the Singapore pilot host (Vercel is preview only)
 
 Demo in minutes: `demo.simple@easy-books.app` / `demo1234`  
 Processing units: `demo.processing@easy-books.app`  
@@ -59,7 +59,7 @@ CTA slide: Start with a demo company today.
 
 6/ AI assistant: triage → specialist tools → reviewer → drafted report. Your figures. Your tenants.
 
-7/ Deploy your way: desktop installer, Docker office server, or Vercel + Neon cloud.
+7/ Deploy your way: desktop installer, Docker office server, or the Singapore pilot. Vercel is for previews.
 
 8/ Try it: demo.simple@easy-books.app / demo1234  
 Processing: demo.processing@easy-books.app

@@ -67,9 +67,9 @@
 | Multi-tenancy | One `Tenant` per business; every record carries `tenant_id`; queries scope to it; central posting service double-checks account ownership |
 | Auth | JWT bearer **and** HttpOnly cookie; CSRF on cookie path; bcrypt password hashing |
 | Roles | `owner | admin | accountant | viewer` (CHECK-constrained at DB) |
-| Storage | SQLite (dev) → Postgres (prod) via SQLModel; **Alembic** is the schema source of truth (head `0091_plc_shop_floor`). `create_all()` still bootstraps a fresh dev DB; installers run `alembic upgrade head` on launch. CI upgrades an empty Postgres 16 and runs `scripts/check_alembic.py` |
+| Storage | SQLite (dev) → Postgres (prod) via SQLModel; **Alembic** is the schema source of truth (head `0092_saas_waves`). `create_all()` still bootstraps a fresh dev DB; installers run `alembic upgrade head` on launch. CI upgrades an empty Postgres 16 and runs `scripts/check_alembic.py` |
 | Dates | Screens, print, Save PDF, and server PDFs show **`dd-mmm-yy`** (e.g. `11-Oct-26`). APIs and date inputs stay ISO `YYYY-MM-DD` |
-| Hosting | Desktop, Compose, and script installers are first-class. Vercel is previews. Paying-tenant host (after Epic #416 Waves A–B) is DigitalOcean App Platform in `sgp1`. Queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md) |
+| Hosting | Desktop, Compose, and script installers are first-class. Vercel is previews. Application Waves A–D are on `main`. The paying-tenant host still to create is DigitalOcean App Platform in `sgp1`. Queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md) |
 | Reports | Live from `JournalEntry`; closed periods read materialised `AccountBalance` (**ISA 230** audit documentation) |
 | API surface | 80+ endpoints, mounted twice at `/api/*` and `/api/v1/*` |
 
@@ -443,11 +443,11 @@ Easy-Books implements the following international accounting standards and best 
 
 ### Demo Tenant Initialization
 
-**Both standalone script installs** (`install-and-run.*`) **and the desktop (Electron) app auto-load the 8 demo companies on first install** (`SEED_DEMO=true` default). Both run `scripts.autoseed_demo` after `alembic upgrade head`; the guard skips if any user already exists, so **updating an existing install is migrate-only — no demo data is added**. Set `SEED_DEMO=false` for a clean install with no demo data. Log in immediately with `demo1234` — no signup required.
+**Both standalone script installs** (`install-and-run.*`) **and the desktop (Electron) app auto-load the 9 demo companies on first install** (`SEED_DEMO=true` default). Both run `scripts.autoseed_demo` after `alembic upgrade head`; the guard skips if any user already exists, so **updating an existing install is migrate-only — no demo data is added**. Set `SEED_DEMO=false` for a clean install with no demo data. Log in immediately with `demo1234` — no signup required.
 
 **Settings → Sample / Demo Data** lets you **Load** or **Remove** the demo companies at any time on any install type. (Admin/owner only.)
 
-**Dev / cloud installs** (`dev.sh` / hosted): Easy-Books auto-creates 8 pre-seeded demo tenants (one per business model) on first database run. `dev.sh` also seeds each with 50+ records per entity type:
+**Dev / cloud installs** (`dev.sh` / hosted): Easy-Books auto-creates 9 pre-seeded demo tenants (one per business model) on first database run. `dev.sh` also seeds each with 50+ records per entity type:
 
 | Tenant | Email | Model | Use Case |
 |---|---|---|---|
@@ -1878,7 +1878,7 @@ Auto-seeded on signup. 22 accounts across the five standard types:
 
 All migrations are idempotent (check inspector before `create_table` / `add_column`), so they can safely be re-run on a fresh-baseline DB. In dev (`SCHEMA_BOOTSTRAP=create_all`) new tables are auto-created; new columns on existing tables are added with a one-shot `ALTER TABLE` (SQLite-safe).
 
-**Hygiene (Nov 2026).** Current head is `0091_plc_shop_floor`. `backend/scripts/check_alembic.py` fails CI if a second head appears or if a new numeric prefix is duplicated. Prefixes `0023`, `0024`, `0025`, and `0027` each exist twice and are grandfathered — do not add another file with those numbers. Boolean columns in raw SQL must use the literal `TRUE`/`FALSE`, not a bound Python bool.
+**Hygiene (Nov 2026).** Current head is `0092_saas_waves`. `backend/scripts/check_alembic.py` fails CI if a second head appears or if a new numeric prefix is duplicated. Prefixes `0023`, `0024`, `0025`, and `0027` each exist twice and are grandfathered — do not add another file with those numbers. Boolean columns in raw SQL must use the literal `TRUE`/`FALSE`, not a bound Python bool.
 
 | `0014_credit_notes` | G-02 | `CreditNote`, `CreditNoteLine` |
 | `0015_fixed_assets` | G-05 | `FixedAsset`, `DepreciationEntry` |

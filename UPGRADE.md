@@ -3,7 +3,7 @@
 This guide explains how to upgrade Easy-Books to a newer version for each deployment target.
 Your accounting data is never deleted during an upgrade; schema changes are applied forward via Alembic migrations.
 
-As of November 2026 the schema head is `0091_plc_shop_floor`. An empty PostgreSQL 16 database must reach that head with `alembic upgrade head` (CI enforces this). The `dd-mmm-yy` date display is presentation only — stored dates stay ISO, so that change needs no migration. Hosted production is not cut over yet; desktop, Compose, and script installs keep upgrading in place. The future pilot host is described in [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+As of November 2026 the schema head is `0092_saas_waves` (refresh tokens, billing events, deletion requests, and Postgres RLS shadow policies). An empty PostgreSQL 16 database must reach that head with `alembic upgrade head` (CI enforces this). The `dd-mmm-yy` date display is presentation only — stored dates stay ISO, so that change needs no migration. Hosted production is not cut over yet; desktop, Compose, and script installs keep upgrading in place. The pilot host is described in [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 ---
 

@@ -6,13 +6,17 @@ _Last reviewed: 2026-11-10. Product code through the mill, Studio, localization,
 
 **What is shipped.** v5 IFRS + country packs, v6 growth A/B, entitlements/Studio (#370–#376), Weighbridge (#391), UK MTD + Malaysia MyInvois (#306), the Capacitor shell (#307), and the SOC 2 evidence catalogue (#309) are on `main`. Nine demo tenants, dual-home dashboards (layout schema v4), and Node 24 images are current. Human-visible dates are `dd-mmm-yy`.
 
-**What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) — Production SaaS: trust, multi-replica, thin host. The application code for Waves A–D is in the tree. What remains is operational: a DigitalOcean App Platform app in **`sgp1`**, a Paddle seller account, a restore drill, and turning on `RLS_ENFORCE`, `REFRESH_TOKENS_ENABLED`, and `PURGE_TENANTS` only after soak. Desktop, Compose, and script installers stay first-class. Do not treat Vercel + Neon as the paying-tenant host. Spec: [`deploy/digitalocean/app.yaml`](../deploy/digitalocean/app.yaml).
+**What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) stays open for the host. Application issues #418–#428 and #430 are done (#470, #471). Still open:
+
+- **#429** — create the DigitalOcean App Platform app in **`sgp1`** and record a restore drill.
+- **#431** — a Paddle sandbox purchase that upgrades a plan. Stripe stays dormant.
+- **#432** — soak, then turn on `RLS_ENFORCE`, `REFRESH_TOKENS_ENABLED`, and `PURGE_TENANTS`.
+
+Desktop, Compose, and script installers stay first-class. Vercel + Neon is the preview path. Spec: [`deploy/digitalocean/app.yaml`](../deploy/digitalocean/app.yaml).
 
 The September 2026 [production launch plan](superpowers/plans/2026-09-06-production-launch.md) (Stripe live keys, Vercel backend, Neon PITR) is **superseded** by #416. Stripe stays dormant; card checkout at GA is Paddle (#431). Do not reopen #307, #308 (declarative marketplace only), or #309.
 
-### Wave A — Trust (code on `main` / this branch)
-
-### Wave C — Pilot (code; host account still to create)
+### Wave C — Pilot (code on `main`; host account still to create)
 
 `SIGNUP_ENABLED` defaults off in production. `POST /api/ops/tenants` provisions a company and returns an owner invite link without SMTP. `DISABLED_MODULES=healthcare` 404s healthcare routes and blocks install. `POST /api/ops/imports` loads the JSON export shape, including a desktop SQLite extract of customers, invoices, and journal lines (dry-run by default), into a new tenant with new primary keys. Unbalanced journals are rejected. Healthcare rows are refused while that module is disabled. Paddle checkout and `/api/paddle/webhook` are idempotent; production checkout without Paddle or Stripe is 503 and does not change the plan. `TENANT_CARD_PAYMENTS` defaults off. App spec: `deploy/digitalocean/app.yaml`.
 
@@ -24,16 +28,16 @@ RLS shadow policies ship in Alembic `0092_saas_waves` (owner bypass until `RLS_E
 
 | Issue | Status |
 |-------|--------|
-| **#418** | Authenticated file routes. Public `/uploads` is not the download path. |
-| **#419** | Production defaults: no demo seed, no demo login, owner TOTP, JWT secret required. |
-| **#420** | One Stripe webhook. Unsigned bodies rejected in production. Offline checkout is 503 in production. Event ids are deduped. |
-| **#421** | Cross-tenant invoice, bill, and healthcare tests in `tests/test_tenant_isolation.py`. |
-| **#422** | `0011` uses SQL `TRUE`. `lock_timeout` is 5s in `alembic/env.py`. `scripts/check_alembic.py` enforces one head. |
-| **#423** | Node 24 in images and workflows. |
+| **#418** | Closed. Authenticated file routes. Public `/uploads` is not the download path. |
+| **#419** | Closed. Production defaults: no demo seed, no demo login, owner TOTP, JWT secret required. |
+| **#420** | Closed. One Stripe webhook. Unsigned bodies rejected in production. Offline checkout is 503 in production. Event ids are deduped. |
+| **#421** | Closed. Cross-tenant invoice, bill, and healthcare tests in `tests/test_tenant_isolation.py`. |
+| **#422** | Closed. `0011` uses SQL `TRUE`. `lock_timeout` is 5s in `alembic/env.py`. `scripts/check_alembic.py` enforces one head. |
+| **#423** | Closed. Node 24 in images and workflows. |
 
-### Wave B — Multi-replica (in the tree)
+### Wave B — Multi-replica (closed)
 
-#424 pool, `APP_ROLE`, migrations off API boot · #425 schedulers once · #426 `services/storage.py` · #427 live/ready probes and `TRUSTED_PROXIES` · #428 Fernet secrets, SSRF guard, self-update off in production.
+#424 pool, `APP_ROLE`, migrations off API boot · #425 schedulers once · #426 `services/storage.py` · #427 live/ready probes and `TRUSTED_PROXIES` · #428 Fernet secrets, SSRF guard, self-update off in production. #430 (invite-only ops, healthcare 404, mill SQLite import) is closed. #429, #431, and #432 stay open.
 
 **v6 Growth Track [#298](https://github.com/bilalpiaic/Easy-Books/issues/298):** A + B **landed on `main`** (PRs #323–#351). The table below is history, not a build queue.
 

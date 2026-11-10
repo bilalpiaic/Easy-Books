@@ -1,7 +1,7 @@
 # Easy-Books — Production requirements on cPanel / CloudLinux / Imunify360
 
 > **Audience:** hosting, ops, and reviewers deciding whether this server can run Easy-Books in production.  
-> **Companion docs:** [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel + Neon), [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md) (Docker / desktop / script install), [`docker-compose.prod.yml`](./docker-compose.prod.yml) + [`.env.prod.example`](./.env.prod.example) (production compose).  
+> **Companion docs:** [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel + Neon **preview**), [`deploy/digitalocean/app.yaml`](./deploy/digitalocean/app.yaml) (paying-tenant pilot), [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md) (Docker / desktop / script install), [`docker-compose.prod.yml`](./docker-compose.prod.yml) + [`.env.prod.example`](./.env.prod.example) (production compose).  
 > **Status:** requirements for review — not a first-class installer. Easy-Books is **not** a PHP/`public_html` application.  
 > **Last updated:** 2026-11-10. Node **24**. This host is a review checklist for an existing VPS, not the Epic #416 pilot (App Platform, `sgp1` — see [`docs/ROADMAP.md`](./docs/ROADMAP.md)).
 
@@ -16,7 +16,7 @@ cPanel + SSL + CloudLinux + Imunify360 can sit **in front of** that stack as the
 | Hosting model | Recommendation |
 |---|---|
 | **VPS / dedicated with WHM + root** | **Viable.** Treat cPanel as HTTPS terminator. Run the app with Docker Compose (`docker-compose.prod.yml`) or systemd. Raise CloudLinux LVE limits. Carve Imunify360 exceptions for `/api/`. |
-| **Shared cPanel account (no root)** | **Not viable.** Cannot install PostgreSQL, Node 24, WeasyPrint libraries, Redis, or always-on uvicorn. Use [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel + Neon) and keep this box for mail/DNS only. |
+| **Shared cPanel account (no root)** | **Not viable.** Cannot install PostgreSQL, Node 24, WeasyPrint libraries, Redis, or always-on uvicorn. Use a VPS or the App Platform spec, and keep this box for mail/DNS only. [`DEPLOYMENT.md`](./DEPLOYMENT.md) is the preview path, not the paying-tenant host. |
 | **Default cPanel PHP + MySQL + Passenger** | **Do not use.** MySQL/MariaDB is unsupported. Passenger WSGI is the wrong process model for FastAPI (ASGI). |
 
 **Preferred layout on a WHM box:** Docker Compose production stack **or** systemd units, with Apache/LiteSpeed only doing SSL + reverse proxy to `127.0.0.1:8000` (API) and `127.0.0.1:3000` (UI).
@@ -423,11 +423,12 @@ Serverless caveats from that guide still apply: WeasyPrint may be unavailable on
 | File | Role |
 |---|---|
 | This file | cPanel / CloudLinux / Imunify360 production **requirements** |
-| [`DEPLOYMENT.md`](./DEPLOYMENT.md) | Vercel + Neon cloud deploy |
+| [`DEPLOYMENT.md`](./DEPLOYMENT.md) | Vercel + Neon **preview** (not the paying-tenant host) |
+| [`deploy/digitalocean/app.yaml`](./deploy/digitalocean/app.yaml) | Pilot host spec (App Platform, `sgp1`) |
 | [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md) | Script installer, Electron, office Docker |
 | [`DEPLOYMENT_CLOUD.md`](./DEPLOYMENT_CLOUD.md) | Books on OneDrive/Drive (not an always-on server) |
 | [`docker-compose.prod.yml`](./docker-compose.prod.yml) | Production compose (API, migrate, UI, worker, Postgres, Redis, Caddy) |
 | [`.env.prod.example`](./.env.prod.example) | Production env template |
 | [`nginx/nginx.conf`](./nginx/nginx.conf) | Reverse-proxy template (20 MB, 120 s, `/api` vs `/`) |
 | [`backend/Dockerfile`](./backend/Dockerfile) | Python 3.12 + WeasyPrint libs |
-| [`docs/superpowers/plans/2026-09-06-production-launch.md`](./docs/superpowers/plans/2026-09-06-production-launch.md) | Product go-live flags (TOTP, Stripe, PITR) |
+| [`docs/ROADMAP.md`](./docs/ROADMAP.md) | What is shipped and what is still operational |

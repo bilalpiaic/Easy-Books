@@ -111,7 +111,8 @@ flowchart LR
   Script[install-and-run] --> Same
   Docker[Docker] --> Same
   Electron[Desktop Electron] --> Same
-  Cloud[Vercel + Neon] --> Same
+  Preview[Vercel preview] --> Same
+  Pilot[App Platform sgp1] --> Same
 ```
 
 Data for script / Electron installs lives under `~/.easy-books` (never touched by update scripts). Demo tenants auto-seed on first empty DB (`SEED_DEMO=true` default).
