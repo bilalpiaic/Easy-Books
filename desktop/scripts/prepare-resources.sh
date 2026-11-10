@@ -22,19 +22,39 @@ APP_VERSION=$(node -e "process.stdout.write(require('$ROOT/desktop/package.json'
 printf '%s' "$APP_VERSION" > "$ROOT/backend/VERSION"
 echo "App version: $APP_VERSION"
 
+# PyInstaller on Linux rewrites RPATH with patchelf. The tag workflow
+# installs it in build-linux; a local freeze needs the same package.
+if [ "$(uname -s)" = "Linux" ] && ! command -v patchelf >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
+    apt-get update -qq && apt-get install -y --no-install-recommends patchelf
+  elif command -v apt-get >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
+    sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends patchelf
+  else
+    echo "patchelf is required to freeze the Linux backend (apt-get install patchelf)." >&2
+    exit 1
+  fi
+fi
+
 # Backend binary
 ( cd "$ROOT/backend" && uv run pyinstaller easybooks-backend.spec )
 cp -r "$ROOT/backend/dist/easybooks-backend" "$RES/backend"
 # Stop any running Easy-Books instance first — its frontend server (port 3000)
 # keeps frontend/.next/standalone open, so `next build` fails with EBUSY.
+# lsof is optional: Debian build hosts often only have ss/fuser.
 for port in 8000 3000; do
-  pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
-  [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  if command -v lsof >/dev/null 2>&1; then
+    pids="$(lsof -ti tcp:"$port" 2>/dev/null || true)"
+    # shellcheck disable=SC2086
+    [ -n "$pids" ] && kill $pids 2>/dev/null || true
+  elif command -v fuser >/dev/null 2>&1; then
+    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+  fi
 done
 rm -rf "$ROOT/frontend/.next/standalone"
 
-# Frontend standalone
-( cd "$ROOT/frontend" && npm install && NEXT_PUBLIC_APP_VERSION="$APP_VERSION" npx next build )
+# Frontend standalone. npm ci matches the committed lockfile so a release
+# build does not rewrite it (that drift blocks the next git pull on Debian).
+( cd "$ROOT/frontend" && npm ci && NEXT_PUBLIC_APP_VERSION="$APP_VERSION" npx next build )
 cp -r "$ROOT/frontend/.next/static"  "$ROOT/frontend/.next/standalone/.next/static"
 cp -r "$ROOT/frontend/public"        "$ROOT/frontend/.next/standalone/public"
 mkdir -p "$RES/frontend"; cp -r "$ROOT/frontend/.next/standalone/." "$RES/frontend/"

@@ -20,8 +20,10 @@
 # Stages:
 #   1. validate  — fail fast if tag ≠ desktop/package.json ≠ frontend/package.json
 #                  ≠ backend/pyproject.toml (all 3 must match the pushed tag)
-#   2. build     — Windows (always) + macOS (only when APPLE_ID secret is set)
-#                  Both run `--publish never` to produce local artifacts only.
+#   2. build     — Windows NSIS (always) + Debian/Linux terminal .deb and
+#                  tarball (always) + macOS (only when APPLE_ID secret is set).
+#                  Electron builds use `--publish never` (local artifacts only).
+#                  The Linux job is not Electron: packaging/linux/build-release.sh.
 #   3. publish   — single job creates/updates the GitHub Release and uploads
 #                  all artifacts. Single writer avoids latest.yml race.
 #
@@ -172,7 +174,7 @@ jobs:
 
       - name: Build Windows installer
         working-directory: desktop
-        run: npx electron-builder --config electron-builder.yml --publish never
+        run: npx electron-builder --win nsis --x64 --config electron-builder.yml --publish never
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -185,6 +187,57 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.exe.blockmap
             desktop/dist/latest.yml
+          if-no-files-found: error
+          retention-days: 1
+
+# ── Stage 2c: Build — Debian/Linux terminal (.deb + tarball) ──────────────────
+  build-linux:
+    name: Build (Debian/Linux terminal)
+    needs: validate
+    # Ubuntu 24.04 is glibc 2.39. packaging/linux/debian/control.in declares
+    # libc6 (>= 2.39). Do not move this label without moving that dependency:
+    # ubuntu-latest tracks a newer glibc and the .deb would install, then fail to load.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install patchelf and WeasyPrint system libraries
+        run: |
+          sudo apt-get update -qq
+          # patchelf rewrites RPATH inside the PyInstaller freeze. Without it
+          # the Linux sidecar build fails, and publish waits on this job.
+          sudo apt-get install -y --no-install-recommends \
+            patchelf \
+            libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 \
+            libgdk-pixbuf-2.0-0 libglib2.0-0 libffi8 shared-mime-info \
+            fonts-dejavu-core
+
+      - name: Sync backend Python environment
+        working-directory: backend
+        run: uv sync
+
+      - name: Build .deb and Linux tarball
+        run: bash packaging/linux/build-release.sh
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.tar.gz
           if-no-files-found: error
           retention-days: 1
 
@@ -273,10 +326,10 @@ jobs:
 # ── Stage 3: Publish (single job — no race on latest.yml) ─────────────────────
   publish:
     name: Publish GitHub release
-    # Wait for Windows (always required). macOS is optional — `always()` lets
-    # this job proceed even when build-macos was skipped or absent.
-    needs: [validate, build-windows, build-macos]
-    if: always() && needs.build-windows.result == 'success'
+    # Windows NSIS and the Linux terminal package are required. macOS is
+    # optional — `always()` lets this job proceed when build-macos was skipped.
+    needs: [validate, build-windows, build-linux, build-macos]
+    if: always() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -285,6 +338,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: dist-windows
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-linux
           path: release-assets
 
       - name: Download macOS artifacts (if built)

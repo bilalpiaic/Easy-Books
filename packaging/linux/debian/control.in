@@ -1,0 +1,13 @@
+Package: easy-books
+Version: @VERSION@
+Section: office
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Easy-Books <noreply@easy-books.app>
+Depends: bash, libc6 (>= 2.39), libcairo2, libpango-1.0-0, libpangoft2-1.0-0, libpangocairo-1.0-0, libgdk-pixbuf-2.0-0, libglib2.0-0, libffi8 | libffi7, shared-mime-info, fonts-dejavu-core
+Recommends: xdg-utils, ca-certificates
+Homepage: https://github.com/bilalpiaic/Easy-Books
+Description: Double-entry bookkeeping for small businesses
+ Easy-Books runs locally from the terminal. After install, start it with
+ easy-books. The UI is at http://127.0.0.1:3000 and books stay in
+ ~/.easy-books. Uninstall does not delete that folder.

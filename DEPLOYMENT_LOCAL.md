@@ -6,7 +6,7 @@
 >
 > Internet-facing **cPanel / CloudLinux / Imunify360** production requirements: [`DEPLOYMENT_CPANEL.md`](./DEPLOYMENT_CPANEL.md).
 >
-> **Status:** Phase 1 (Docker Compose) complete · Phase 2 (Electron desktop) complete · v2.7 features included · **Last updated:** 2026-06-21
+> **Status:** Phase 1 (Docker Compose) complete · Phase 2 (Windows Electron NSIS + macOS dmg) complete · Debian/Linux terminal `.deb` + tarball · **Last updated:** 2026-11-09
 
 ---
 
@@ -176,20 +176,49 @@ the others rather than replacing them. **Effort:** Low.
 | **Phase 2 — Desktop edition (Path A)** | Electron shell + PyInstaller backend + bundled Node; Windows NSIS `.exe` + macOS `.dmg`; auto-update via GitHub Releases. | ✅ Complete |
 | **Phase 3 — polish** | License-file check; trial→paid activation; opt-in telemetry; HTTPS/TLS config guide. | 🔲 Planned |
 | **Path E — cloud-folder books** | Portable `EB_DATA_DIR` + `launch-cloud` + cloud-safe SQLite + instance lock. | ✅ Documented + shipped |
+| **Linux terminal release** | `.deb` + tarball. `easy-books` starts the bundled API and UI in the terminal. Same staged payload as the desktop app (PyInstaller + Next standalone + Node), no Electron shell. | ✅ |
+
+### Build the release artifacts
+
+Windows (on a Windows machine — the backend sidecar is not cross-compiled):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\build-all.ps1
+# desktop\dist\Easy-Books-Setup-<version>.exe
+```
+
+Debian/Linux (on Linux, same architecture you want to ship):
+
+```bash
+./desktop/build-all.sh
+# or: ./packaging/linux/build-release.sh
+# dist/linux/easy-books_<version>_<arch>.deb
+# dist/linux/easy-books-<version>-linux-<arch>.tar.gz
+```
+
+Install and run the terminal build:
+
+```bash
+sudo dpkg -i dist/linux/easy-books_*_amd64.deb
+easy-books
+# or, without dpkg: tar -xzf dist/linux/easy-books-*-linux-*.tar.gz && ./easy-books/easy-books
+```
+
+A git checkout can still use `./install-and-run.sh` (builds from source). The `.deb` and tarball are the prebuilt release. Tagged releases upload the Windows exe, the `.deb`, and the tarball (`.github/workflows/release.yml`). The Linux freeze runs on `ubuntu-24.04` (glibc 2.39); the package depends on `libc6 (>= 2.39)`. PyInstaller needs `patchelf` on that machine (`apt-get install patchelf`). `desktop/scripts/prepare-resources.sh` installs it on Linux when it is missing.
 
 ## Resolved decisions (Phase 2 complete)
 
 | Decision | Resolution |
 |----------|-----------|
 | **Target user** | Non-technical single-business desktop (Path A) — Electron ships a `.exe`/`.dmg` installer with zero prerequisites |
-| **OS priority** | Windows-first (NSIS `.exe`); macOS `.dmg` via the same `build-all.sh`; Linux `.AppImage` as a bonus |
+| **OS priority** | Windows NSIS `.exe` (`desktop/build-all.ps1`); Debian/Linux terminal `.deb` + tarball (`./desktop/build-all.sh` on Linux, or `packaging/linux/build-release.sh`); macOS `.dmg` via `./desktop/build-all.sh` on macOS |
 | **Node-or-no-Node** | Kept path routes (`output: 'standalone'`) — Node is bundled in `desktop/resources/node`; no route refactor needed |
 | **Licensing strictness** | Deferred — current build has no license gate; add offline signed-key check as a future phase |
 
 ## Remaining open items
 
 - **Code signing** — Windows SmartScreen "Unknown publisher" warning until a code-signing cert is supplied via `CSC_LINK` / `CSC_KEY_PASSWORD`. Document the *More info → Run anyway* step for unsigned trial builds.
-- **Invoice PDF export** — WeasyPrint needs the GTK runtime, which is not bundled in the desktop app. PDF download fails on a clean machine; the rest of the app is unaffected. (Docker install is unaffected — the backend container runs on Debian/slim where WeasyPrint works normally.)
+- **Invoice PDF export** — WeasyPrint needs Pango/Cairo. The Debian package depends on those libraries. The Windows Electron installer still does not bundle GTK, so Save PDF fails on a clean Windows machine until those libraries are present; the rest of the app is unaffected. Docker is unaffected (the backend image is Debian).
 - **macOS notarization** — requires `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID` on a macOS build host. Without it, Gatekeeper shows a quarantine warning on first open.
 - **Payroll / IAS 19** — currently manual JV only; a dedicated payroll module is a future-scope item.
 - **HTTPS / TLS for Docker** — the Docker setup serves plain HTTP on port 80. For internet-facing deploys, add a Certbot / Let's Encrypt sidecar or terminate TLS upstream (e.g. Cloudflare Tunnel, nginx on the host).

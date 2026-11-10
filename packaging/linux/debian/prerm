@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Stop a copy launched from this package. User books in ~/.easy-books stay.
+if command -v pkill >/dev/null 2>&1; then
+  pkill -f /opt/easy-books/backend/easybooks-backend >/dev/null 2>&1 || true
+  pkill -f /opt/easy-books/frontend/server.js >/dev/null 2>&1 || true
+fi

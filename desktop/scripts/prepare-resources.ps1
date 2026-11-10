@@ -32,6 +32,7 @@ Write-Host "App version: $AppVersion"
 # Backend binary (PyInstaller emits easybooks-backend\ containing easybooks-backend.exe)
 Push-Location (Join-Path $Root "backend")
 uv run pyinstaller easybooks-backend.spec
+if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }
 Pop-Location
 Copy-Item -Recurse (Join-Path $Root "backend/dist/easybooks-backend") (Join-Path $Res "backend")
 
@@ -47,17 +48,24 @@ foreach ($port in 8000, 3000) {
 # Belt-and-suspenders: drop a stale standalone dir if it lingers after the kill.
 Remove-Item -Recurse -Force (Join-Path $Root "frontend/.next/standalone") -ErrorAction SilentlyContinue
 
-# Frontend standalone
+# Frontend standalone. npm ci matches the lockfile. PowerShell 5.1
+# `Copy-Item -Recurse source\*` drops nested directories, so the standalone
+# tree is copied with robocopy (exit 0-7 is success).
 Push-Location (Join-Path $Root "frontend")
-npm install
+npm ci
+if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
 $env:NEXT_PUBLIC_APP_VERSION = $AppVersion
 npx next build
+if ($LASTEXITCODE -ne 0) { throw "next build failed" }
 $env:NEXT_PUBLIC_APP_VERSION = $null
 Pop-Location
 Copy-Item -Recurse (Join-Path $Root "frontend/.next/static")  (Join-Path $Root "frontend/.next/standalone/.next/static")
 Copy-Item -Recurse (Join-Path $Root "frontend/public")        (Join-Path $Root "frontend/.next/standalone/public")
-New-Item -ItemType Directory -Force -Path (Join-Path $Res "frontend") | Out-Null
-Copy-Item -Recurse (Join-Path $Root "frontend/.next/standalone/*") (Join-Path $Res "frontend")
+$frontendDest = Join-Path $Res "frontend"
+New-Item -ItemType Directory -Force -Path $frontendDest | Out-Null
+& robocopy (Join-Path $Root "frontend/.next/standalone") $frontendDest /E /NFL /NDL /NJH /NJS /nc /ns /np
+if ($LASTEXITCODE -ge 8) { throw "robocopy of Next standalone failed ($LASTEXITCODE)" }
+$global:LASTEXITCODE = 0
 
 # Portable Node (win-x64 zip extracts to node-v<ver>-win-x64\node.exe)
 $Zip = "node-v$NodeVersion-win-x64"

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ -f /opt/easy-books/backend/easybooks-backend ]; then
+  chmod 755 /opt/easy-books/backend/easybooks-backend || true
+fi
+if [ -f /opt/easy-books/node/bin/node ]; then
+  chmod 755 /opt/easy-books/node/bin/node || true
+fi
+chmod 755 /usr/bin/easy-books || true
+echo "Easy-Books is installed. Start it from a terminal: easy-books"
+echo "Books are stored in ~/.easy-books and are kept if you uninstall."
