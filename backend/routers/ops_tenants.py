@@ -1,4 +1,4 @@
-"""Platform-ops tenant entitle API (#370).
+"""Platform-ops tenant entitle API (#370) and pilot provision (#430).
 
 Gated by ``OPS_ADMIN_EMAILS`` (comma-separated, fail-closed when empty).
 Tenant ``role=owner`` is not enough — this is Easy-Books staff, not a
@@ -6,14 +6,19 @@ customer admin. Entitlements are written on the *target* tenant's audit log.
 """
 from __future__ import annotations
 
-from typing import List, Optional
+import json
+import os
+import secrets
+from datetime import datetime, timedelta
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import select
 
-from models import Tenant, User
+from db import seed_data
+from models import Tenant, User, UserInvite
 from routers.common import CurrentUserDep, SessionDep, log_audit
 from routers.modules import _get_enabled, install_module_for_tenant
 from services.entitlements import entitled_ids, is_platform_ops, set_entitled
@@ -176,3 +181,101 @@ def put_marketplace_private(
     )
     session.commit()
     return _tenant_row(session, tenant)
+
+
+class ProvisionBody(BaseModel):
+    company_name: str
+    owner_email: str
+    business_model: str = "simple"
+    plan: str = "free"
+
+
+class CompPlanBody(BaseModel):
+    plan: str
+
+
+class ImportBody(BaseModel):
+    company_name: str
+    payload: dict[str, Any]
+    dry_run: bool = True
+    business_model: str = "simple"
+
+
+@router.post("/tenants", status_code=201)
+def provision_tenant(body: ProvisionBody, session: SessionDep, user: CurrentUserDep):
+    """Create a tenant plus an owner invite. Email is best-effort; the link is always returned."""
+    require_platform_ops(user)
+    model = body.business_model if body.business_model in {
+        "simple", "services", "trader", "manufacturing", "telecom_franchise",
+        "pra_einvoice", "hospital", "yarn_spinning", "textile_processing",
+    } else "simple"
+    tenant = Tenant(
+        name=body.company_name,
+        business_model=model,
+        enabled_modules=json.dumps(["base"]),
+        plan=body.plan if body.plan in ("free", "starter", "pro", "enterprise") else "free",
+    )
+    session.add(tenant)
+    session.commit()
+    session.refresh(tenant)
+    seed_data(tenant.id, session=session)
+    token = secrets.token_urlsafe(32)
+    invite = UserInvite(
+        tenant_id=tenant.id,
+        email=body.owner_email.strip().lower(),
+        role="owner",
+        token=token,
+        invited_by_id=user.id,
+        expires_at=datetime.utcnow() + timedelta(days=7),
+    )
+    session.add(invite)
+    session.commit()
+    origin = os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000").rstrip("/")
+    link = f"{origin}/accept-invite?token={token}"
+    log_audit(
+        session, user, action="CREATE", entity_type="ops.provision",
+        entity_id=tenant.id, detail={"owner_email": invite.email}, tenant_id=tenant.id,
+    )
+    session.commit()
+    return {"tenant_id": tenant.id, "invite_url": link, "token": token}
+
+
+@router.post("/tenants/{tenant_id}/comp-plan")
+def comp_plan(tenant_id: int, body: CompPlanBody, session: SessionDep, user: CurrentUserDep):
+    require_platform_ops(user)
+    tenant = session.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Tenant not found")
+    if body.plan not in ("free", "starter", "pro", "enterprise"):
+        raise HTTPException(400, "Unknown plan")
+    from services.saas import apply_plan_defaults
+    apply_plan_defaults(tenant, body.plan)
+    tenant.subscription_status = "comp"
+    session.add(tenant)
+    session.commit()
+    log_audit(
+        session, user, action="UPDATE", entity_type="ops.comp_plan",
+        entity_id=tenant.id, detail={"plan": body.plan}, tenant_id=tenant.id,
+    )
+    session.commit()
+    return _tenant_row(session, tenant)
+
+
+@router.post("/imports")
+def import_company(body: ImportBody, session: SessionDep, user: CurrentUserDep):
+    require_platform_ops(user)
+    from services.tenant_portability import import_payload
+    return import_payload(
+        session,
+        body.payload,
+        company_name=body.company_name,
+        dry_run=body.dry_run,
+        business_model=body.business_model,
+    )
+
+
+@router.post("/tenants/{tenant_id}/purge")
+def purge_tenant(tenant_id: int, session: SessionDep, user: CurrentUserDep):
+    require_platform_ops(user)
+    from services.tenant_portability import purge_if_due
+    return purge_if_due(session, tenant_id)

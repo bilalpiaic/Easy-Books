@@ -341,6 +341,15 @@ def portal_pay(token: str, invoice_id: int, session: SessionDep, body: PayBody |
         raise HTTPException(400, "Invoice is already paid")
     import os
     secret = os.environ.get("STRIPE_SECRET_KEY", "").strip()
+    if secret:
+        from services.paddle_billing import tenant_card_payments_enabled
+        if not tenant_card_payments_enabled():
+            return {
+                "ok": False,
+                "mode": "offline",
+                "message": "Card payments on the platform merchant account are disabled",
+                "checkout_url": None,
+            }
     if not secret:
         return {
             "ok": False,

@@ -15,6 +15,7 @@ would otherwise force everything back into one mega-file.
 """
 import hashlib as _hashlib
 import json as _json
+import os as _os
 from datetime import datetime as _datetime
 from typing import Annotated, Optional
 
@@ -75,6 +76,8 @@ def _user_from_api_key(session: Session, token: str, credentials_exception) -> U
     api_key.last_used = _datetime.utcnow()
     session.add(api_key)
     session.commit()
+    from services.rls import apply_tenant_guc
+    apply_tenant_guc(session, user.tenant_id)
     return user
 
 
@@ -135,8 +138,26 @@ def get_current_user(
     _reject_expired_demo(user)
     # Active-tenant claim must match DB (#220). Stale tokens after a switch
     # are rejected until the client uses the reminted token.
-    if int(tenant_id) != int(user.tenant_id):
+    # SESSION_SCOPED_TENANT keeps the active company on the token only.
+    scoped = (_os.environ.get("SESSION_SCOPED_TENANT") or "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+    active = payload.get("active_tenant_id")
+    if scoped and active is not None:
+        from services.memberships import get_membership
+        membership = get_membership(session, user.id, int(active))
+        if membership is None:
+            raise credentials_exception
+        from sqlalchemy import inspect as sa_inspect
+        user.tenant_id = int(active)
+        user.role = membership.role
+        state = sa_inspect(user)
+        state.committed_state["tenant_id"] = user.tenant_id
+        state.committed_state["role"] = user.role
+    elif int(tenant_id) != int(user.tenant_id):
         raise credentials_exception
+    from services.rls import apply_tenant_guc
+    apply_tenant_guc(session, user.tenant_id)
     return user
 
 

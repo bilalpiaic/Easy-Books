@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from sqlmodel import Session, func, select
 
 from models_healthcare import (
@@ -14,9 +14,14 @@ from models_healthcare import (
 )
 from models import Transaction, JournalEntry, Account
 from routers.common import CurrentUserDep, SessionDep
+from services.module_gate import disabled_module_dep
 from services.permissions import perm_dep
 
-router = APIRouter(prefix="/api/healthcare/reports", tags=["healthcare-reports"])
+router = APIRouter(
+    prefix="/api/healthcare/reports",
+    tags=["healthcare-reports"],
+    dependencies=[Depends(disabled_module_dep("healthcare"))],
+)
 
 
 # ── Dashboard KPIs ────────────────────────────────────────────────────────────

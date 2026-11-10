@@ -34,6 +34,7 @@ from routers import (
     billing, portal, approvals, bank_feeds, agent_ext, inventory_depth,
     consolidation, leases, contract_assets, intercompany, india_gst,
     practice, custom_fields, form_schema, print_templates, ops_tenants,
+    paddle, account_data,
     compliance, devices,
     license as license_api,
 )
@@ -176,6 +177,8 @@ async def lifespan(_app: FastAPI):
     # from the migrate role — create_all is fail-closed (#424).
     if allow_create_all_bootstrap():
         create_db_and_tables()
+        from services.rls import apply_enforce_if_configured
+        apply_enforce_if_configured()
     else:
         # Vercel has no APP_ROLE=migrate replica; upgrade Neon on cold start.
         from services.schema_migrate import maybe_auto_upgrade
@@ -536,6 +539,8 @@ _ROUTERS = [
     form_schema.router,
     print_templates.router,
     ops_tenants.router,
+    paddle.router,
+    account_data.router,
 ]
 
 # Health is mounted once (no /api/v1 duplicate) — load balancers + Caddy probe it.

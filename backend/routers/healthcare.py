@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
@@ -32,7 +32,13 @@ from services.inventory import InventoryError, consume_stock
 from services.money import D, ZERO, money
 from services.permissions import perm_dep
 
-router = APIRouter(prefix="/api/healthcare", tags=["healthcare"])
+from services.module_gate import disabled_module_dep
+
+router = APIRouter(
+    prefix="/api/healthcare",
+    tags=["healthcare"],
+    dependencies=[Depends(disabled_module_dep("healthcare"))],
+)
 
 # Max serial points per analyte on a printed report (CLSI cumulative / trend).
 _LAB_HISTORY_LIMIT = 10

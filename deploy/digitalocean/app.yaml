@@ -1,0 +1,104 @@
+# DigitalOcean App Platform spec for the Easy-Books pilot (#429).
+# Region is locked to sgp1. Secrets (JWT, database password, Paddle) are set
+# in the App Platform UI, not in this file. Staging is a smaller sibling of
+# the same shape. Do not point production DNS here until Waves A and B checks
+# are green on the host and a restore drill has been written down.
+name: easy-books-staging
+region: sgp1
+
+services:
+  - name: web
+    dockerfile_path: frontend/Dockerfile
+    source_dir: /
+    http_port: 3000
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      - path: /
+    envs:
+      - key: NEXT_PUBLIC_API_URL
+        value: ""
+
+  - name: api
+    dockerfile_path: backend/Dockerfile
+    source_dir: /
+    http_port: 8000
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-1gb
+    routes:
+      - path: /api
+    envs:
+      - key: APP_ENV
+        value: production
+      - key: APP_ROLE
+        value: api
+      - key: RUN_BACKGROUND_JOBS
+        value: "false"
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: SCHEMA_BOOTSTRAP
+        value: alembic
+      - key: SIGNUP_ENABLED
+        value: "false"
+      - key: DISABLED_MODULES
+        value: healthcare
+      - key: SEED_DEMO
+        value: "false"
+      - key: ALLOW_DEMO_LOGIN
+        value: "false"
+      - key: REQUIRE_OWNER_TOTP
+        value: "true"
+      - key: ENABLE_SELF_UPDATE
+        value: "false"
+      - key: TENANT_CARD_PAYMENTS
+        value: "false"
+      - key: JWT_SECRET_KEY
+        type: SECRET
+        value: ""
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        type: SECRET
+        value: ""
+
+workers:
+  - name: worker
+    dockerfile_path: backend/Dockerfile
+    source_dir: /
+    run_command: arq worker.WorkerSettings
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-1gb
+    envs:
+      - key: APP_ENV
+        value: production
+      - key: APP_ROLE
+        value: worker
+      - key: RUN_BACKGROUND_JOBS
+        value: "true"
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+      - key: REDIS_URL
+        type: SECRET
+        value: ""
+      - key: JWT_SECRET_KEY
+        type: SECRET
+        value: ""
+
+jobs:
+  - name: migrate
+    kind: PRE_DEPLOY
+    dockerfile_path: backend/Dockerfile
+    source_dir: /
+    run_command: alembic upgrade head
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    envs:
+      - key: APP_ROLE
+        value: migrate
+      - key: DATABASE_URL
+        value: ${db.DATABASE_URL}
+
+databases:
+  - name: db
+    engine: PG
+    version: "16"
+    production: false

@@ -5,7 +5,7 @@ from datetime import date as date_cls, datetime
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
@@ -22,9 +22,14 @@ from models_healthcare import (
 from routers.common import CurrentUserDep, SessionDep, WriteUserDep, next_number
 from services.healthcare_posting import post_procedure
 from services.money import D
+from services.module_gate import disabled_module_dep
 from services.permissions import perm_dep
 
-router = APIRouter(prefix="/api/healthcare/dialysis", tags=["healthcare-dialysis"])
+router = APIRouter(
+    prefix="/api/healthcare/dialysis",
+    tags=["healthcare-dialysis"],
+    dependencies=[Depends(disabled_module_dep("healthcare"))],
+)
 
 _BOOKED_STATUSES = ("scheduled", "in_progress", "completed", "no_show")
 

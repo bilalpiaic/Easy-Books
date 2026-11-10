@@ -283,6 +283,10 @@ def _finish_oauth(session, response, provider, sub, email, full_name):
     if not user:
         if os.environ.get("ALLOW_SSO_SIGNUP", "false").lower() != "true":
             raise HTTPException(403, "No account for this email; SSO signup disabled")
+        from services.signup_policy import signup_denied_detail
+        denied = signup_denied_detail(session, email)
+        if denied:
+            raise HTTPException(403, denied)
         # Create a personal tenant for first-time SSO
         tenant = Tenant(name=f"{full_name or email}'s Company")
         session.add(tenant)
