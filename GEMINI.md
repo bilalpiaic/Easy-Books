@@ -2,6 +2,8 @@
 
 This file provides foundational context, architecture, and development guidelines for Easy-Books.
 
+> **Current as of 2026-11-10 (app 3.1.13).** Prefer [`CLAUDE.md`](./CLAUDE.md) when this file and that one disagree. There are **nine** business models (simple, services, trader, manufacturing, telecom, PRA, hospital, yarn spinning, textile processing), not five. Dashboard layout schema is **v4** (Financial | Operations). Dates display as `dd-mmm-yy`. Alembic head is `0091_plc_shop_floor`; CI checks it with `backend/scripts/check_alembic.py`. The open build queue is Epic #416 (see [`docs/ROADMAP.md`](./docs/ROADMAP.md)): trust, then multi-replica safety, then a DigitalOcean App Platform pilot in `sgp1`. Desktop, Compose, and script installers stay supported. Sections below that still say “v2.8” or “five models” are historical notes.
+
 ## Project Overview
 
 **Easy-Books** is a multi-tenant double-entry accounting SaaS for SMEs. It enforces bookkeeping invariants at the database level (∑Dr = ∑Cr, no negative amounts, no posting into locked periods), keeps inventory at Weighted-Average cost, and derives every financial report live from the General Ledger.

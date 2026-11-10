@@ -3,7 +3,7 @@
 > **Audience:** hosting, ops, and reviewers deciding whether this server can run Easy-Books in production.  
 > **Companion docs:** [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel + Neon), [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md) (Docker / desktop / script install), [`docker-compose.prod.yml`](./docker-compose.prod.yml) + [`.env.prod.example`](./.env.prod.example) (production compose).  
 > **Status:** requirements for review — not a first-class installer. Easy-Books is **not** a PHP/`public_html` application.  
-> **Last updated:** 2026-10-12
+> **Last updated:** 2026-11-10. Node **24**. This host is a review checklist for an existing VPS, not the Epic #416 pilot (App Platform, `sgp1` — see [`docs/ROADMAP.md`](./docs/ROADMAP.md)).
 
 ---
 

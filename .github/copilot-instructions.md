@@ -1,8 +1,10 @@
 # Easy-Books: Copilot Development Guide
 
-Easy-Books is a multi-tenant double-entry accounting SaaS with a modern stack (FastAPI + SQLModel backend, Next.js 16 + React 19 frontend) and a legacy Express/vanilla reference app. Focus development on the modern stack unless explicitly asked otherwise.
+Easy-Books is a multi-tenant double-entry accounting SaaS with a modern stack (FastAPI + SQLModel backend, Next.js 16 + React 19 frontend). The root Express prototype is gone; focus on `frontend/` and `backend/`.
 
-Current (v2.7.0): multi-level CoA (group parents + posting-only leaves) with hierarchical TB/BS/P&L (`services/account_tree.py`); deferred-revenue origination (`services/deferred.py`); granular permissions (`services/permissions.py`, 60-resource matrix); sales commissions + promo discounts; full-page data-entry forms; per-user resizable dashboard (react-grid-layout v2, v3 per-breakpoint layout schema); customer/vendor statements.
+> **Current as of 2026-11-10 (app 3.1.13).** Nine business models, dual-home dashboard schema **v4**, dates `dd-mmm-yy`, Alembic head `0091_plc_shop_floor`, Node 24. Open work is Epic #416 (`docs/ROADMAP.md`): trust, multi-replica, then DigitalOcean App Platform in `sgp1`. Paragraphs that still say “v2.7” describe features that shipped then and are still in the product.
+
+Shipped core still in force: multi-level CoA (group parents + posting-only leaves) with hierarchical TB/BS/P&L (`services/account_tree.py`); deferred-revenue origination (`services/deferred.py`); granular permissions (`services/permissions.py`); sales commissions + promo discounts; full-page data-entry forms; per-user resizable dashboard; customer/vendor statements.
 
 **v2.7 additions (UX/Infra):** Section Hub Pages (`/receivable`, `/payable`, `/inventory`, `/banking`) driven by `HubPage`/`hubConfigs` + band components (`AgingBand`, `LowStockBand`, `AccountListBand`); collapsible 3-state sidebar (collapsed/open/pinned via localStorage, hover tooltip, auto-pin); 3-mode voucher form (Journal/Payment CP-BP/Receipt CR-BR, mode-specific GL pickers, JV prefix per mode); print system overhaul (dot-matrix B&W, `dd-mmm-yy` via `fmtDate()`/`fmtDateJs()`, dynamic `@page` landscape via `PrintHeader` `useEffect`, `print:hidden` hygiene, `whitespace-nowrap` date/JV# cells, no voucher-type badge spans, `(amount)` negatives).
 

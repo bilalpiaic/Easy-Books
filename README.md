@@ -6,6 +6,19 @@
 
 Stack: FastAPI + SQLModel (backend) · Next.js 16 + React 19 + Tailwind v4 (frontend) · SQLite for dev/local, PostgreSQL for production.
 
+## Production direction (November 2026)
+
+The product on `main` is a full SME ledger: nine business models, installable add-ons, IFRS worksheets, mill verticals (weaving, spinning, textile processing, weighbridge), dual-home dashboards, and desktop / Compose / script installers. The open build queue is [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) — make the same app safe to host as a multi-tenant SaaS without dropping those installers. Live status: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+
+| Wave | Intent | State |
+|---|---|---|
+| **A — Trust** | Fail-closed production defaults, authenticated files, one signed billing webhook, tenant-isolation tests, Alembic that upgrades an empty Postgres 16 | In progress. `0011_stock_locations` now inserts booleans as SQL `TRUE` (Postgres rejects a bound `1`). CI runs `backend/scripts/check_alembic.py` (one head; prefixes `0023`/`0024`/`0025`/`0027` are grandfathered). |
+| **B — Multi-replica** | Pool settings, schedulers once per cluster, one object store, Redis limits, encrypted integration secrets | Parked until Wave A is green |
+| **C — Pilot** | DigitalOcean App Platform in `sgp1` (web, API, worker, migrate job). Invite-only. Healthcare API off. Paddle for card checkout; Stripe stays dormant | Parked |
+| **D — GA** | RLS, open signup, refresh tokens, export/delete | Parked until the pilot is quiet |
+
+Runtime already on Node 24 LTS (`frontend/Dockerfile`, GitHub Actions). Human-visible dates are `dd-mmm-yy` (for example `11-Oct-26`) via `fmtDate` / `fmtDateJs` and `backend/services/display_dates.py`. APIs and `<input type="date">` stay ISO. Vercel + Neon in [`DEPLOYMENT.md`](./DEPLOYMENT.md) is the preview path, not the pilot host.
+
 ---
 
 ## Feature highlights

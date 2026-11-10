@@ -1,6 +1,6 @@
 # Easy-Books — Local / Commercial Deployment Options
 
-> Companion to [`DEPLOYMENT.md`](./DEPLOYMENT.md) (cloud/Vercel). This document covers shipping
+> Companion to [`DEPLOYMENT.md`](./DEPLOYMENT.md) (Vercel preview path) and [`docs/ROADMAP.md`](./docs/ROADMAP.md) (Epic #416 — future App Platform pilot in Singapore). This document covers shipping
 > Easy-Books as a product an SME runs **on their own machine or office server** — data on-premise,
 > works offline, no per-seat cloud subscription. (The **Manager.io / QuickBooks Desktop** model.)
 >

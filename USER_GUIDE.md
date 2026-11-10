@@ -2,7 +2,9 @@
 
 > A comprehensive guide to using Easy-Books for double-entry accounting, compliant with **IAS/IFRS standards**.
 
-**Last updated:** 2026-10-10 · **Version:** 5.3.0
+**Last updated:** 2026-11-10 · **App version:** 3.1.13
+
+Dates you see on screen, in print, in Save PDF, and on invoice/bill/lab PDFs use **`dd-mmm-yy`** (for example `11-Oct-26`). Date pickers and saved data stay `YYYY-MM-DD`. The app runs as a Windows/macOS desktop install, a Docker Compose office server, or a one-click script installer. A hosted pilot (invite-only, Singapore) is planned after the security work in the project roadmap; it does not change how you post invoices today.
 
 ---
 
