@@ -2,7 +2,7 @@
 
 This file provides foundational context, architecture, and development guidelines for Easy-Books.
 
-> **Current as of 2026-11-10 (app 3.1.13).** Prefer [`CLAUDE.md`](./CLAUDE.md) when this file and that one disagree. There are **nine** business models (simple, services, trader, manufacturing, telecom, PRA, hospital, yarn spinning, textile processing), not five. Dashboard layout schema is **v4** (Financial | Operations). Dates display as `dd-mmm-yy`. Alembic head is `0092_saas_waves`; CI checks it with `backend/scripts/check_alembic.py`. Application Waves A–D are on `main`. Epic #416 stays open for the DigitalOcean App Platform app in `sgp1`, a Paddle seller, and the soak flags (`docs/ROADMAP.md`). Desktop, Compose, and script installers stay supported. Sections below that still say “v2.8” or “five models” are historical notes.
+> **Current as of 2026-11-10 (app 3.1.14).** Prefer [`CLAUDE.md`](./CLAUDE.md) when this file and that one disagree. There are **nine** business models (simple, services, trader, manufacturing, telecom, PRA, hospital, yarn spinning, textile processing), not five. Dashboard layout schema is **v4** (Financial | Operations). Dates display as `dd-mmm-yy`. Alembic head is `0092_saas_waves`; CI checks it with `backend/scripts/check_alembic.py`. Application Waves A–D are on `main`. Epic #416 stays open for the DigitalOcean App Platform app in `sgp1`, a Paddle seller, and the soak flags (`docs/ROADMAP.md`). Desktop, Compose, and script installers stay supported. Sections below that still say “v2.8” or “five models” are historical notes.
 
 ## Project Overview
 

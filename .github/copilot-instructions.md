@@ -2,7 +2,7 @@
 
 Easy-Books is a multi-tenant double-entry accounting SaaS with a modern stack (FastAPI + SQLModel backend, Next.js 16 + React 19 frontend). The root Express prototype is gone; focus on `frontend/` and `backend/`.
 
-> **Current as of 2026-11-10 (app 3.1.13).** Nine business models, dual-home dashboard schema **v4**, dates `dd-mmm-yy`, Alembic head `0092_saas_waves`, Node 24. Application Waves A–D are on `main`. Epic #416 stays open for the DigitalOcean App Platform app in `sgp1`, a Paddle seller, and soak flags (`docs/ROADMAP.md`). Paragraphs that still say “v2.7” describe features that shipped then and are still in the product.
+> **Current as of 2026-11-10 (app 3.1.14).** Nine business models, dual-home dashboard schema **v4**, dates `dd-mmm-yy`, Alembic head `0092_saas_waves`, Node 24. Application Waves A–D are on `main`. Epic #416 stays open for the DigitalOcean App Platform app in `sgp1`, a Paddle seller, and soak flags (`docs/ROADMAP.md`). Paragraphs that still say “v2.7” describe features that shipped then and are still in the product.
 
 Shipped core still in force: multi-level CoA (group parents + posting-only leaves) with hierarchical TB/BS/P&L (`services/account_tree.py`); deferred-revenue origination (`services/deferred.py`); granular permissions (`services/permissions.py`); sales commissions + promo discounts; full-page data-entry forms; per-user resizable dashboard; customer/vendor statements.
 
