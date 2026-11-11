@@ -1,0 +1,53 @@
+# Build the Android package and attach it to an existing GitHub Release.
+# Use this to add the APK/AAB to a release that already has the Windows and
+# Linux installers. A new version tag still builds Android from release.yml.
+name: Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release that receives the APK/AAB (e.g. v3.1.14)"
+        required: true
+        default: "v3.1.14"
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Build and attach Android package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Capacitor sync, Android package, Play upload
+        working-directory: mobile
+        env:
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+        run: bash scripts/ci-signed-build.sh
+
+      - name: Attach Android artifacts to the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          ls -lh mobile/dist
+          gh release upload "$RELEASE_TAG" mobile/dist/* --repo "${{ github.repository }}" --clobber

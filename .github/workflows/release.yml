@@ -21,9 +21,12 @@
 #   1. validate  — fail fast if tag ≠ desktop/package.json ≠ frontend/package.json
 #                  ≠ backend/pyproject.toml (all 3 must match the pushed tag)
 #   2. build     — Windows NSIS (always) + Debian/Linux terminal .deb and
-#                  tarball (always) + macOS (only when APPLE_ID secret is set).
-#                  Electron builds use `--publish never` (local artifacts only).
-#                  The Linux job is not Electron: packaging/linux/build-release.sh.
+#                  tarball (always) + Android APK/AAB (always) + macOS (only
+#                  when APPLE_ID secret is set). Electron builds use
+#                  `--publish never` (local artifacts only). The Linux job is
+#                  not Electron: packaging/linux/build-release.sh. Android is
+#                  mobile/scripts/ci-signed-build.sh (Play upload when
+#                  PLAY_SERVICE_ACCOUNT_JSON is set).
 #   3. publish   — single job creates/updates the GitHub Release and uploads
 #                  all artifacts. Single writer avoids latest.yml race.
 #
@@ -294,42 +297,50 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-# ── Stage 2b: Mobile signed-build scaffolding (#307) ──────────────────────────
-# Does NOT fail the Electron release when store signing secrets are absent.
+# ── Stage 2d: Android APK/AAB and Play internal track (#307) ────────────────
+# The APK/AAB is part of the GitHub Release. Play receives the signed AAB
+# only when ANDROID_KEYSTORE_* and PLAY_SERVICE_ACCOUNT_JSON are set.
   mobile-android:
-    name: Mobile Android AAB (optional signing)
+    name: Build (Android)
     needs: [validate]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Capacitor sync + optional signed bundle
+      - name: Capacitor sync, Android package, Play upload
         working-directory: mobile
         env:
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ vars.PLAY_TRACK }}
         run: bash scripts/ci-signed-build.sh
-      - name: Upload AAB if produced
+      - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dist-android
-          path: mobile/android/app/build/outputs/bundle/release/*.aab
-          if-no-files-found: ignore
+          path: mobile/dist/*
+          if-no-files-found: error
           retention-days: 14
 
 # ── Stage 3: Publish (single job — no race on latest.yml) ─────────────────────
   publish:
     name: Publish GitHub release
-    # Windows NSIS and the Linux terminal package are required. macOS is
-    # optional — `always()` lets this job proceed when build-macos was skipped.
-    needs: [validate, build-windows, build-linux, build-macos]
-    if: always() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success'
+    # Windows, Linux, and Android are required. macOS is optional —
+    # `always()` lets this job proceed when build-macos was skipped.
+    needs: [validate, build-windows, build-linux, build-macos, mobile-android]
+    if: always() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.mobile-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -351,6 +362,12 @@ jobs:
         if: needs.build-macos.result == 'success'
         with:
           name: dist-macos
+          path: release-assets
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-android
           path: release-assets
 
       - name: List assets to be published
