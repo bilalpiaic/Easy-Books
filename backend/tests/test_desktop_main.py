@@ -33,8 +33,11 @@ def test_desktop_main_drains_stdout_and_stderr():
     assert "EADDRINUSE" in text
     assert "Errno 10048" in text
     assert "requestSingleInstanceLock" in text
-    assert "taskkill" in text
+    assert "taskkill.exe" in text
+    assert "System32" in text
+    assert 'spawn("taskkill"' not in text
     assert "killSidecars" in text
+    assert "_sidecarsKilled" in text
 
 
 def test_nsis_installer_kills_stale_easybooks_processes():
