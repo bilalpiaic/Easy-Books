@@ -12,7 +12,13 @@ we can generate them from `frontend/public/icons/`.
 | `apple-touch-icon.png` | iOS (180² — App Store still wants 1024² master) |
 | `icon-1024.png` | App Store / Play master (generated when ImageMagick is available) |
 
-## Play Console (minimum checklist)
+## Play Console
+
+Package name: `app.easybooks.mobile`. The release workflow uploads a signed
+AAB to the internal track when `PLAY_SERVICE_ACCOUNT_JSON` is set. Creating
+the Play app itself is a one-time Console step; the API cannot do it.
+
+Minimum listing assets before production:
 
 - High-res icon 512×512 PNG (`icon-512.png`)
 - Feature graphic 1024×500 — **not generated**; add before store submit

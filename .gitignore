@@ -63,6 +63,7 @@ desktop/dist/
 /dist/
 desktop/node_modules/
 mobile/node_modules/
+mobile/dist/
 mobile/android/.gradle/
 mobile/android/app/build/
 mobile/ios/App/Pods/

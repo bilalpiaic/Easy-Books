@@ -40,15 +40,30 @@ Tapping a notification opens `data.href` (same paths as the in-app bell).
 
 See `store/STORE_LISTING.md`. Icons are copied from `frontend/public/icons/`.
 
-## Signed builds in CI
+## Android release and Play
 
-`mobile/scripts/ci-signed-build.sh` is wired into `.github/workflows/release.yml`.
+`mobile/scripts/ci-signed-build.sh` runs from `.github/workflows/release.yml`
+and from **Actions → Android**. The package id is `app.easybooks.mobile`.
+`versionName` is `mobile/package.json`. `versionCode` is
+`major * 10000 + minor * 100 + patch` (`3.1.14` → `30114`), so each release
+sorts after the previous one on Play. Minor and patch stay below 100.
 
-- **Without** `ANDROID_KEYSTORE_BASE64`: job succeeds after `cap sync` and
-  prints that signing secrets are not configured. It does **not** claim an
-  App Store / Play upload.
-- **With** keystore secrets: `./gradlew bundleRelease` if the Android SDK is
-  on the runner.
+| Secrets / variables | Effect |
+| --- | --- |
+| none | Debug-signed APK on the GitHub Release (`Easy-Books-<version>-debug.apk`). Installable for sideload. Not sent to Play. |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Signed release AAB and APK (`Easy-Books-<version>.aab` / `.apk`). This keystore is the Play **upload** key. |
+| those, plus `PLAY_SERVICE_ACCOUNT_JSON` | Uploads the AAB to the Play track in `PLAY_TRACK` (repository variable, default `internal`). |
+| `CAPACITOR_SERVER_URL` (repository variable) | WebView origin baked in at `cap sync`. Without it the shell shows the local splash. |
 
-iOS IPA signing still requires a macOS runner + Apple secrets (same pattern
-as Electron notarization in `release.yml`).
+Play Console cannot be created by the API. Once, in Play Console:
+
+1. Create the app with package name `app.easybooks.mobile`.
+2. Turn on Play App Signing and register the upload key from the keystore above.
+3. Create a service account with the Play Console API permission and store its JSON in `PLAY_SERVICE_ACCOUNT_JSON`.
+4. Finish the store listing (icon, feature graphic, screenshots). See `store/STORE_LISTING.md`.
+
+The release workflow then puts the AAB on the internal track. Promote internal → production in Play Console, or set `PLAY_TRACK` to `production` after the listing is approved.
+
+**Actions → Android** builds the same artifacts from `main` and attaches them to an existing GitHub Release (default `v3.1.14`) without rebuilding the Windows and Linux installers.
+
+iOS IPA signing still requires a macOS runner and Apple secrets (same pattern as Electron notarization in `release.yml`).

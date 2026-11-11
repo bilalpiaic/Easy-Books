@@ -183,4 +183,6 @@ jobs:
           npx cap sync
           test -d android
           test -d ios
-          echo "Capacitor iOS+Android wrapper synced. Signed Play/App Store builds need ANDROID_KEYSTORE_BASE64 / Apple secrets (see mobile/scripts/ci-signed-build.sh)."
+          python3 scripts/version_code.py --self-test
+          python3 scripts/play-publish.py --self-test
+          echo "Capacitor wrapper synced. Release builds the APK/AAB; Play upload needs the keystore and PLAY_SERVICE_ACCOUNT_JSON."
