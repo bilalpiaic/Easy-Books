@@ -15,6 +15,15 @@ branch_labels = None
 depends_on = None
 
 
+def _ensure_index(table: str, name: str, columns: list[str]) -> None:
+    bind = op.get_bind()
+    if not bind.dialect.has_table(bind, table):
+        return
+    existing = {ix["name"] for ix in sa.inspect(bind).get_indexes(table) if ix.get("name")}
+    if name not in existing:
+        op.create_index(name, table, columns)
+
+
 def _add_col_if_missing(table: str, name: str, col: sa.Column) -> None:
     bind = op.get_bind()
     if not bind.dialect.has_table(bind, table):
@@ -65,17 +74,11 @@ def upgrade() -> None:
     ]:
         _add_col_if_missing("statementline", name, col)
 
-    bind = op.get_bind()
-    if bind.dialect.has_table(bind, "statementline"):
-        try:
-            op.create_index("ix_statementline_match_status", "statementline", ["match_status"])
-        except Exception:
-            pass
-    if bind.dialect.has_table(bind, "categorizationrule"):
-        try:
-            op.create_index("ix_categorizationrule_priority", "categorizationrule", ["priority"])
-        except Exception:
-            pass
+    # Baseline create_all already builds these from Field(index=True).
+    # A duplicate CREATE INDEX aborts the Postgres transaction, so a bare
+    # try/except still fails the next statement.
+    _ensure_index("statementline", "ix_statementline_match_status", ["match_status"])
+    _ensure_index("categorizationrule", "ix_categorizationrule_priority", ["priority"])
 
 
 def downgrade() -> None:
