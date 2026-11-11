@@ -115,15 +115,23 @@ function isOurSidecarExe(exePath) {
   return !!root && (p.startsWith(root + "\\") || p.startsWith(root + "/"))
 }
 
+function windowsTaskkill(pid) {
+  // Packaged Electron often has no System32 on PATH. A bare "taskkill"
+  // lookup then raises ENOENT asynchronously, which Electron shows as
+  // "A JavaScript error occurred in the main process" while quitting.
+  const root = process.env.SystemRoot || process.env.windir || "C:\\Windows"
+  const bin = path.join(root, "System32", "taskkill.exe")
+  execFileSync(bin, ["/pid", String(pid), "/t", "/f"], {
+    windowsHide: true, timeout: 8000, stdio: "ignore",
+  })
+}
+
 function killPid(pid) {
+  const n = Number(pid)
+  if (!n || n === process.pid) return
   try {
-    if (process.platform === "win32") {
-      execFileSync("taskkill", ["/pid", String(pid), "/t", "/f"], {
-        windowsHide: true, timeout: 8000, stdio: "ignore",
-      })
-    } else {
-      process.kill(pid, "SIGTERM")
-    }
+    if (process.platform === "win32") windowsTaskkill(n)
+    else process.kill(n, "SIGTERM")
   } catch (_) {}
 }
 
@@ -426,16 +434,14 @@ if (!gotLock) { app.quit() } else {
   })
 }
 
+let _sidecarsKilled = false
 function killSidecars() {
+  if (_sidecarsKilled) return
+  _sidecarsKilled = true
   for (const p of [backend, frontend]) {
-    if (!p || p.killed) continue
-    try {
-      if (process.platform === "win32" && p.pid) {
-        spawn("taskkill", ["/pid", String(p.pid), "/t", "/f"], { windowsHide: true })
-      } else {
-        p.kill()
-      }
-    } catch (_) {}
+    if (!p || !p.pid) continue
+    killPid(p.pid)
+    try { p.kill() } catch (_) {}
   }
 }
 app.on("window-all-closed", () => { killSidecars(); app.quit() })

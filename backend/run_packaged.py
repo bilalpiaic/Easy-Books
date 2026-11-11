@@ -84,6 +84,8 @@ _ALEMBIC_RUNTIME_MODULES: tuple[str, ...] = (
     "local_config",
     "models",
     "services.app_runtime",
+    "services.rls",
+    "services.rls_catalog",
     "services.voucher_backfill",
 )
 
@@ -97,6 +99,8 @@ def preload_alembic_runtime_modules() -> None:
     import local_config as _local_config  # noqa: F401
     import models as _models  # noqa: F401
     import services.app_runtime as _app_runtime  # noqa: F401
+    import services.rls as _rls  # noqa: F401
+    import services.rls_catalog as _rls_catalog  # noqa: F401
     import services.voucher_backfill as _voucher_backfill  # noqa: F401
 
 
