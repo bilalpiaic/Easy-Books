@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "3.1.14",
+  "version": "3.1.15",
   "private": true,
   "engines": {
     "node": ">=24 <25"

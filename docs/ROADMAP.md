@@ -1,6 +1,6 @@
 # Easy-Books — Development Roadmap
 
-_Last reviewed: 2026-11-10. Product code through the mill, Studio, localization, and desktop installer work is on `main` (app version **3.1.14**). The open queue is production hosting, not new industry modules._
+_Last reviewed: 2026-11-11. Product code through the mill, Studio, localization, and desktop installer work is on `main` (app version **3.1.15**). The open queue is production hosting, not new industry modules._
 
 ## Status summary
 

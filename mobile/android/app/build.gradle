@@ -1,8 +1,8 @@
 apply plugin: 'com.android.application'
 
 def keystorePath = System.getenv("ANDROID_KEYSTORE_FILE")
-def appVersionName = (findProperty("VERSION_NAME") ?: "3.1.14").toString()
-def appVersionCode = (findProperty("VERSION_CODE") ?: "30114").toString().toInteger()
+def appVersionName = (findProperty("VERSION_NAME") ?: "3.1.15").toString()
+def appVersionCode = (findProperty("VERSION_CODE") ?: "30115").toString().toInteger()
 
 android {
     namespace "app.easybooks.mobile"
