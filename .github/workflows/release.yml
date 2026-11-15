@@ -21,10 +21,12 @@
 #   1. validate  — fail fast if tag ≠ desktop/package.json ≠ frontend/package.json
 #                  ≠ backend/pyproject.toml (all 3 must match the pushed tag)
 #   2. build     — Windows NSIS (always) + Debian/Linux terminal .deb and
-#                  tarball (always) + Android APK/AAB (always) + macOS (only
-#                  when APPLE_ID secret is set). Electron builds use
-#                  `--publish never` (local artifacts only). The Linux job is
-#                  not Electron: packaging/linux/build-release.sh. Android is
+#                  tarball for amd64 and arm64 (always) + Android APK/AAB
+#                  (always) + macOS (only when APPLE_ID secret is set).
+#                  Electron builds use `--publish never` (local artifacts
+#                  only). The Linux job is not Electron:
+#                  packaging/linux/build-release.sh, native on ubuntu-24.04
+#                  (amd64) and ubuntu-24.04-arm (arm64). Android is
 #                  mobile/scripts/ci-signed-build.sh (Play upload when
 #                  PLAY_SERVICE_ACCOUNT_JSON is set).
 #   3. publish   — single job creates/updates the GitHub Release and uploads
@@ -194,13 +196,24 @@ jobs:
           retention-days: 1
 
 # ── Stage 2c: Build — Debian/Linux terminal (.deb + tarball) ──────────────────
+  # Native freeze per architecture. ubuntu-24.04 and ubuntu-24.04-arm are both
+  # glibc 2.39, the libc6 floor in packaging/linux/debian/control.in. The arm64
+  # leg is that runner's own PyInstaller bootloader, portable Node, and glibc.
+  # Do not point it at an amd64 image or relabel an amd64 payload.
   build-linux:
-    name: Build (Debian/Linux terminal)
+    name: Build (Debian/Linux ${{ matrix.arch }})
     needs: validate
-    # Ubuntu 24.04 is glibc 2.39. packaging/linux/debian/control.in declares
-    # libc6 (>= 2.39). Do not move this label without moving that dependency:
-    # ubuntu-latest tracks a newer glibc and the .deb would install, then fail to load.
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            artifact: dist-linux
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            artifact: dist-linux-arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -221,8 +234,10 @@ jobs:
           sudo apt-get update -qq
           # patchelf rewrites RPATH inside the PyInstaller freeze. Without it
           # the Linux sidecar build fails, and publish waits on this job.
+          # `file` is used after the pack to confirm the frozen ELF machine.
           sudo apt-get install -y --no-install-recommends \
             patchelf \
+            file \
             libcairo2 libpango-1.0-0 libpangoft2-1.0-0 libpangocairo-1.0-0 \
             libgdk-pixbuf-2.0-0 libglib2.0-0 libffi8 shared-mime-info \
             fonts-dejavu-core
@@ -231,13 +246,60 @@ jobs:
         working-directory: backend
         run: uv sync
 
+      - name: Require this runner's CPU and glibc
+        env:
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          arch="$(dpkg --print-architecture)"
+          test "$arch" = "$EXPECT_ARCH"
+          case "$arch" in
+            amd64) test "$(uname -m)" = x86_64 ;;
+            arm64) test "$(uname -m)" = aarch64 ;;
+            *) echo "unexpected dpkg architecture: $arch" >&2; exit 1 ;;
+          esac
+          host="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
+          floor="$(sed -n 's/.*libc6 (>= \([0-9][0-9.]*\)).*/\1/p' packaging/linux/debian/control.in | head -n 1)"
+          test -n "$floor"
+          test "$host" = "$floor"
+          echo "arch=$arch uname=$(uname -m) glibc=$host libc6_floor=$floor"
+
       - name: Build .deb and Linux tarball
-        run: bash packaging/linux/build-release.sh
+        env:
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: bash packaging/linux/build-release.sh --expect-arch "$EXPECT_ARCH"
+
+      - name: Check the package architecture and frozen ELF
+        env:
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          shopt -s nullglob
+          debs=(dist/linux/easy-books_*_"${EXPECT_ARCH}".deb)
+          test "${#debs[@]}" -eq 1
+          deb="${debs[0]}"
+          got="$(dpkg-deb -f "$deb" Architecture)"
+          test "$got" = "$EXPECT_ARCH"
+          stage="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$stage"
+          for bin in \
+            "$stage/opt/easy-books/backend/easybooks-backend" \
+            "$stage/opt/easy-books/node/bin/node"
+          do
+            info="$(file -b "$bin")"
+            echo "$bin: $info"
+            case "$EXPECT_ARCH" in
+              amd64) printf '%s\n' "$info" | grep -qi 'x86-64' ;;
+              arm64) printf '%s\n' "$info" | grep -qi 'aarch64' ;;
+            esac
+          done
+          test -x "$stage/usr/bin/easy-books"
+          test -f "$stage/opt/easy-books/frontend/server.js"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dist-linux
+          name: ${{ matrix.artifact }}
           path: |
             dist/linux/*.deb
             dist/linux/*.tar.gz
@@ -337,7 +399,8 @@ jobs:
 # ── Stage 3: Publish (single job — no race on latest.yml) ─────────────────────
   publish:
     name: Publish GitHub release
-    # Windows, Linux, and Android are required. macOS is optional —
+    # Windows, Linux (amd64 and arm64 matrix), and Android are required.
+    # build-linux succeeds only when both arches succeed. macOS is optional —
     # `always()` lets this job proceed when build-macos was skipped.
     needs: [validate, build-windows, build-linux, build-macos, mobile-android]
     if: always() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.mobile-android.result == 'success'
@@ -351,10 +414,16 @@ jobs:
           name: dist-windows
           path: release-assets
 
-      - name: Download Linux artifacts
+      - name: Download Linux amd64 artifacts
         uses: actions/download-artifact@v4
         with:
           name: dist-linux
+          path: release-assets
+
+      - name: Download Linux arm64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-linux-arm64
           path: release-assets
 
       - name: Download macOS artifacts (if built)
