@@ -10,7 +10,7 @@
 > - [`WORKFLOW.md`](./WORKFLOW.md) — narrative walkthroughs of each cycle.
 > - In-app `/guide` and `/workflow` — interactive equivalents.
 >
-> **Last updated:** 2026-11-10 · **Branch:** `main` (app **3.1.14**)
+> **Last updated:** 2026-11-11 · **Branch:** `main` (app **3.1.15**)
 >
 > Application Waves A–D are on `main`. Epic [#416](https://github.com/bilalpiaic/Easy-Books/issues/416) stays open for the App Platform app, a Paddle seller, and soak flags. Schema head is Alembic `0092_saas_waves`. Human-visible dates are `dd-mmm-yy`. Live queue: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 >
