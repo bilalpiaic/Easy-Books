@@ -2,7 +2,8 @@
 # Build a desktop release.
 #
 #   Linux:  Debian/Linux terminal package (.deb + .tar.gz) via
-#           packaging/linux/build-release.sh. Not an Electron AppImage.
+#           packaging/linux/build-release.sh. Native host architecture
+#           (amd64 on x86_64, arm64 on aarch64). Not an Electron AppImage.
 #   macOS:  Electron .dmg (signing needs APPLE_ID / Developer ID).
 #
 # Windows NSIS is desktop/build-all.ps1 (the PyInstaller sidecar is OS-specific).

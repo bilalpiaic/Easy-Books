@@ -35,6 +35,8 @@ def test_dry_run_names_deb_and_tarball():
     assert ".deb" in out
     assert ".tar.gz" in out
     assert "easy-books_" in out
+    assert "arch=" in out
+    assert "libc6_floor=2.39" in out
 
 
 def test_build_all_sh_on_linux_delegates_to_terminal_packager():
@@ -53,8 +55,10 @@ def test_stub_deb_and_tarball_are_installable_layouts(tmp_path):
     assert len(tars) == 1, tars
 
     info = _run(["dpkg-deb", "-I", str(debs[0])]).stdout
+    host = _run(["dpkg", "--print-architecture"]).stdout.strip()
     assert "Package: easy-books" in info
-    assert "Architecture:" in info
+    assert f"Architecture: {host}" in info
+    assert debs[0].name.endswith(f"_{host}.deb")
     assert "libcairo2" in info
     assert "libc6 (>= 2.39)" in info
     assert "libc6 (>= 2.31)" not in info
@@ -302,9 +306,88 @@ def test_postrm_announces_removal_only():
     assert "Easy-Books removed" in purged.stdout
 
 
+def test_expect_arch_refuses_a_foreign_label():
+    host = _run(["dpkg", "--print-architecture"]).stdout.strip()
+    assert host in ("amd64", "arm64")
+    good = _run(["bash", str(BUILD), "--dry-run", "--expect-arch", host])
+    assert f"arch={host}\n" in good.stdout
+    assert f"_{host}.deb" in good.stdout
+    foreign = "arm64" if host == "amd64" else "amd64"
+    bad = subprocess.run(
+        ["bash", str(BUILD), "--dry-run", "--expect-arch", foreign],
+        text=True,
+        capture_output=True,
+    )
+    assert bad.returncode != 0
+    assert "refusing to label" in bad.stderr
+    assert f"_{foreign}.deb" not in bad.stdout
+
+
+def test_real_payload_refuses_a_different_glibc(tmp_path):
+    payload = _payload(tmp_path)
+    out = tmp_path / "out"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    getconf = bindir / "getconf"
+    getconf.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = GNU_LIBC_VERSION ]; then printf '%s\\n' 'glibc 2.41'; exit 0; fi\n"
+        "exec /usr/bin/getconf \"$@\"\n",
+        encoding="utf-8",
+    )
+    getconf.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+    host = _run(["dpkg", "--print-architecture"]).stdout.strip()
+    bad = subprocess.run(
+        ["bash", str(BUILD), "--payload", str(payload), "--output", str(out), "--expect-arch", host],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    assert bad.returncode != 0
+    assert "2.41" in bad.stderr
+    assert "2.39" in bad.stderr
+    assert list(out.glob("*.deb")) == []
+
+    # Stub packages are shell fixtures. They are not a glibc freeze.
+    stub = _run(
+        ["bash", str(BUILD), "--stub", "--output", str(tmp_path / "stub")],
+        env=env,
+    )
+    assert "Wrote" in stub.stdout
+
+
+def test_control_template_keeps_libc_floor_for_arm64():
+    raw = (ROOT / "packaging" / "linux" / "debian" / "control.in").read_text(encoding="utf-8")
+    rendered = raw.replace("@VERSION@", "3.1.14").replace("@ARCH@", "arm64")
+    assert "Architecture: arm64\n" in rendered
+    assert "libc6 (>= 2.39)" in rendered
+    assert "@ARCH@" not in rendered
+    script = BUILD.read_text(encoding="utf-8")
+    assert "dpkg --print-architecture" in script
+    assert "aarch64|arm64)" in script
+    assert "printf '%s\\n' arm64" in script
+
+
 def test_linux_freeze_job_installs_patchelf_on_glibc_239():
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     linux = workflow.split("build-linux:", 1)[1].split("build-macos:", 1)[0]
-    assert "runs-on: ubuntu-24.04" in linux
+    assert "runs-on: ${{ matrix.runner }}" in linux
+    assert "runner: ubuntu-24.04\n" in linux
+    assert "runner: ubuntu-24.04-arm\n" in linux
+    assert "arch: amd64" in linux
+    assert "arch: arm64" in linux
+    assert "artifact: dist-linux\n" in linux
+    assert "artifact: dist-linux-arm64" in linux
     assert "runs-on: ubuntu-latest" not in linux
     assert "patchelf" in linux
+    assert '--expect-arch "$EXPECT_ARCH"' in linux
+    assert "uname -m" in linux
+    assert "aarch64" in linux
+    assert "x86-64" in linux
+    assert "GNU_LIBC_VERSION" in linux
+    assert "file -b" in linux
+    assert "qemu" not in linux.lower()
+    publish = workflow.split("  publish:", 1)[1]
+    assert "name: dist-linux\n" in publish
+    assert "name: dist-linux-arm64" in publish

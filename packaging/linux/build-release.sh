@@ -7,6 +7,11 @@
 #   dist/linux/easy-books_<version>_<arch>.deb
 #   dist/linux/easy-books-<version>-linux-<arch>.tar.gz
 #
+# Architecture is the host (dpkg --print-architecture): amd64 on x86_64,
+# arm64 on aarch64. --expect-arch refuses a different host. It does not
+# relabel a binary. A real payload is packed only when the host glibc
+# matches the libc6 floor in debian/control.in (Ubuntu 24.04, both arches).
+#
 # Usage:
 #   ./packaging/linux/build-release.sh                  # stage, then pack
 #   ./packaging/linux/build-release.sh --skip-staging   # reuse desktop/resources
@@ -14,6 +19,7 @@
 #   ./packaging/linux/build-release.sh --stub           # tiny fake payload (tests)
 #   ./packaging/linux/build-release.sh --dry-run        # print artifact paths
 #   ./packaging/linux/build-release.sh --output DIR
+#   ./packaging/linux/build-release.sh --expect-arch amd64|arm64
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -26,9 +32,10 @@ STUB=0
 DRY=0
 PAYLOAD=""
 OUT=""
+EXPECT_ARCH=""
 
 usage() {
-  sed -n '2,18p' "$0"
+  sed -n '2,22p' "$0"
 }
 
 while [ $# -gt 0 ]; do
@@ -45,6 +52,11 @@ while [ $# -gt 0 ]; do
       shift
       [ $# -gt 0 ] || die "--output needs a directory"
       OUT="$1"
+      ;;
+    --expect-arch)
+      shift
+      [ $# -gt 0 ] || die "--expect-arch needs amd64 or arm64"
+      EXPECT_ARCH="$1"
       ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown argument: $1" ;;
@@ -73,15 +85,50 @@ deb_arch() {
   esac
 }
 
+# The floor is the libc6 dependency in the control template, not a second copy.
+libc6_floor() {
+  sed -n 's/.*libc6 (>= \([0-9][0-9.]*\)).*/\1/p' "$HERE/debian/control.in" | head -n 1
+}
+
+host_glibc() {
+  getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}'
+}
+
+# A stub payload is a shell fixture for tests. A real freeze is linked against
+# this machine's glibc, so the declared floor has to be that version.
+assert_freeze_glibc() {
+  local floor host
+  floor="$(libc6_floor)"
+  [ -n "$floor" ] || die "debian/control.in is missing libc6 (>= X.Y)."
+  host="$(host_glibc)"
+  [ -n "$host" ] || die "Could not read the host glibc (getconf GNU_LIBC_VERSION)."
+  if [ "$host" != "$floor" ]; then
+    die "Host glibc is ${host} but debian/control.in requires libc6 (>= ${floor}). Freeze on Ubuntu 24.04 (amd64 or arm64), which ships glibc ${floor}. Refusing to pack a binary linked against a different glibc."
+  fi
+}
+
 VERSION="$(read_version)"
 DEB_VERSION="$(printf '%s' "$VERSION" | tr '-' '~')"
 ARCH="$(deb_arch)"
+case "$EXPECT_ARCH" in
+  "") ;;
+  amd64|arm64)
+    if [ "$EXPECT_ARCH" != "$ARCH" ]; then
+      die "This machine is ${ARCH} ($(uname -m)); refusing to label the package ${EXPECT_ARCH}."
+    fi
+    ;;
+  *)
+    die "--expect-arch must be amd64 or arm64 (got ${EXPECT_ARCH}). The package architecture is the host architecture."
+    ;;
+esac
 OUT="${OUT:-$ROOT/dist/linux}"
 DEB_NAME="easy-books_${DEB_VERSION}_${ARCH}.deb"
 TAR_NAME="easy-books-${VERSION}-linux-${ARCH}.tar.gz"
 
 if [ "$DRY" -eq 1 ]; then
   printf 'version=%s\n' "$VERSION"
+  printf 'arch=%s\n' "$ARCH"
+  printf 'libc6_floor=%s\n' "$(libc6_floor)"
   printf 'deb=%s\n' "$OUT/$DEB_NAME"
   printf 'tarball=%s\n' "$OUT/$TAR_NAME"
   if [ "$STUB" -eq 1 ]; then
@@ -98,6 +145,10 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build the .deb (install the dpkg package)."
+
+if [ "$STUB" -eq 0 ]; then
+  assert_freeze_glibc
+fi
 
 make_stub() {
   local dest="$1"

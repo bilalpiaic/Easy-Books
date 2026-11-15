@@ -6,7 +6,7 @@
 >
 > Internet-facing **cPanel / CloudLinux / Imunify360** production requirements: [`DEPLOYMENT_CPANEL.md`](./DEPLOYMENT_CPANEL.md).
 >
-> **Status:** Phase 1 (Docker Compose) complete · Phase 2 (Windows Electron NSIS + macOS dmg) complete · Debian/Linux terminal `.deb` + tarball · **Last updated:** 2026-11-09
+> **Status:** Phase 1 (Docker Compose) complete · Phase 2 (Windows Electron NSIS + macOS dmg) complete · Debian/Linux terminal `.deb` + tarball (amd64 and arm64) · **Last updated:** 2026-11-15
 
 ---
 
@@ -187,24 +187,25 @@ powershell -ExecutionPolicy Bypass -File desktop\build-all.ps1
 # desktop\dist\Easy-Books-Setup-<version>.exe
 ```
 
-Debian/Linux (on Linux, same architecture you want to ship):
+Debian/Linux (on Linux, same architecture you want to ship — the freeze is native):
 
 ```bash
 ./desktop/build-all.sh
 # or: ./packaging/linux/build-release.sh
-# dist/linux/easy-books_<version>_<arch>.deb
+# dist/linux/easy-books_<version>_amd64.deb    # x86_64 host
+# dist/linux/easy-books_<version>_arm64.deb    # aarch64 host
 # dist/linux/easy-books-<version>-linux-<arch>.tar.gz
 ```
 
 Install and run the terminal build:
 
 ```bash
-sudo dpkg -i dist/linux/easy-books_*_amd64.deb
+sudo dpkg -i dist/linux/easy-books_*_amd64.deb   # or *_arm64.deb on arm64
 easy-books
 # or, without dpkg: tar -xzf dist/linux/easy-books-*-linux-*.tar.gz && ./easy-books/easy-books
 ```
 
-A git checkout can still use `./install-and-run.sh` (builds from source). The `.deb` and tarball are the prebuilt release. Tagged releases upload the Windows exe, the `.deb`, and the tarball (`.github/workflows/release.yml`). The Linux freeze runs on `ubuntu-24.04` (glibc 2.39); the package depends on `libc6 (>= 2.39)`. PyInstaller needs `patchelf` on that machine (`apt-get install patchelf`). `desktop/scripts/prepare-resources.sh` installs it on Linux when it is missing.
+A git checkout can still use `./install-and-run.sh` (builds from source). The `.deb` and tarball are the prebuilt release. Tagged releases upload the Windows exe, both Linux `.deb` files (amd64 and arm64), and both tarballs (`.github/workflows/release.yml`). The amd64 freeze runs on `ubuntu-24.04` and the arm64 freeze runs on `ubuntu-24.04-arm`. Both images are glibc 2.39, and the package depends on `libc6 (>= 2.39)`. PyInstaller is not cross-compiled: each package is that runner's own backend binary, portable Node, and glibc. PyInstaller needs `patchelf` on that machine (`apt-get install patchelf`). `desktop/scripts/prepare-resources.sh` installs it on Linux when it is missing.
 
 ## Resolved decisions (Phase 2 complete)
 
