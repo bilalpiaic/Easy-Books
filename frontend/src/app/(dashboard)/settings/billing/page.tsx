@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { apiFetch } from "@/lib/api"
+import { paddleInitStep } from "@/lib/paddleCheckout"
 import { licensePlanLabel } from "@/components/LicensePlanPicker"
 
 type Usage = {
@@ -91,7 +92,7 @@ export default function BillingPage() {
         plan?: string
         price_id?: string
         client_token?: string
-        custom_data?: { tenant_id: string; plan: string }
+        custom_data?: { checkout_ref: string }
         detail?: string
       }>("/api/billing/checkout", {
         method: "POST",
@@ -270,7 +271,7 @@ type PaddleCheckout = {
   environment?: "sandbox" | "production"
   price_id?: string
   client_token?: string
-  custom_data?: { tenant_id: string; plan: string }
+  custom_data?: { checkout_ref: string }
 }
 
 type PaddleJs = {
@@ -308,11 +309,21 @@ function loadPaddle(): Promise<PaddleJs> {
   return paddleReady
 }
 
+let paddleInit: { token: string; environment: "sandbox" | "production" } | null = null
+
 async function openPaddleCheckout(checkout: PaddleCheckout) {
   const paddle = await loadPaddle()
   const environment = checkout.environment === "sandbox" ? "sandbox" : "production"
-  paddle.Environment.set(environment)
-  paddle.Initialize({ token: checkout.client_token || "" })
+  const token = checkout.client_token || ""
+  const step = paddleInitStep(paddleInit, { token, environment })
+  if (step.action === "mismatch") {
+    throw new Error("Paddle is already open for a different seller. Reload the page and try again.")
+  }
+  if (step.action === "init") {
+    paddle.Environment.set(step.environment)
+    paddle.Initialize({ token: step.token })
+    paddleInit = { token: step.token, environment: step.environment }
+  }
   paddle.Checkout.open({
     items: [{ priceId: checkout.price_id || "", quantity: 1 }],
     customData: checkout.custom_data,

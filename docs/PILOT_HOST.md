@@ -34,7 +34,7 @@ Pilot tenants do not need a card. `POST /api/ops/tenants` provisions a company a
 
 ## Paddle (issue #431)
 
-When `PADDLE_CLIENT_TOKEN` and `PADDLE_PRICE_STARTER` / `PADDLE_PRICE_PRO` / `PADDLE_PRICE_ENTERPRISE` are set, Settings → Billing opens Paddle.js instead of Stripe Checkout. Sandbox tokens start with `test_`, or set `PADDLE_ENV=sandbox`. The plan and quotas change only after a signed webhook (`subscription.created`, `subscription.updated`, or `transaction.completed`). Cancellation sets `subscription_status=canceled` and suspends the tenant. Payment failure sets `past_due`.
+When `PADDLE_CLIENT_TOKEN` and `PADDLE_PRICE_STARTER` / `PADDLE_PRICE_PRO` / `PADDLE_PRICE_ENTERPRISE` are set, Settings → Billing opens Paddle.js instead of Stripe Checkout. Sandbox tokens start with `test_`, or set `PADDLE_ENV=sandbox`. Each click stores a server checkout and sends only its `checkout_ref` as `custom_data`. The signed webhook grants that checkout's plan only when `items[].price.id` is the configured price for it. `custom_data.plan` and `custom_data.tenant_id` do not change quotas or pick a company. A later price change on the stored subscription id updates the plan. Cancellation and payment failure follow that subscription id: cancellation sets `subscription_status=canceled` and suspends the tenant, and payment failure sets `past_due`.
 
 Production checkout with neither Paddle nor Stripe returns 503 and does not change the plan. Stripe routes stay signature-checked and are not the GA rail.
 

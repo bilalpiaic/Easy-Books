@@ -52,9 +52,9 @@ def create_checkout(body: CheckoutBody, session: SessionDep, user: AdminUserDep)
     tenant = session.get(Tenant, user.tenant_id)
     if not tenant:
         raise HTTPException(404)
-    from services.paddle_billing import checkout_body, paddle_configured, price_id
+    from services.paddle_billing import paddle_configured, price_id, start_checkout
     if paddle_configured() and price_id(body.plan):
-        return checkout_body(body.plan, tenant.id)
+        return start_checkout(session, body.plan, tenant.id)
     secret = os.environ.get("STRIPE_SECRET_KEY", "").strip()
     if not secret:
         if is_production():

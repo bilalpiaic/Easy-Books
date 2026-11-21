@@ -39,19 +39,29 @@ def drill_sqlite(source: Path) -> DrillResult:
         raise FileNotFoundError(source)
     dump_path = source.with_name(source.name + ".drill-dump")
     restored_path = source.with_name(source.name + ".drill-restored")
+    src = dump = restored = None
     try:
+        # sqlite3.connect() as a context manager commits; it does not close.
+        # Close before unlink so Windows can delete the scratch files.
+        src = sqlite3.connect(source)
+        dump = sqlite3.connect(dump_path)
         started = time.perf_counter()
-        with sqlite3.connect(source) as src, sqlite3.connect(dump_path) as dump:
-            src.backup(dump)
+        src.backup(dump)
+        dump.commit()
         dump_seconds = time.perf_counter() - started
 
+        restored = sqlite3.connect(restored_path)
         restore_started = time.perf_counter()
-        with sqlite3.connect(dump_path) as dump, sqlite3.connect(restored_path) as restored:
-            dump.backup(restored)
-            integrity = restored.execute("PRAGMA integrity_check").fetchone()[0]
-            objects = int(restored.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0])
+        dump.backup(restored)
+        integrity_row = restored.execute("PRAGMA integrity_check").fetchone()
+        object_row = restored.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        integrity = str(integrity_row[0] if integrity_row else "")
+        objects = int(object_row[0] if object_row else 0)
         restore_seconds = time.perf_counter() - restore_started
     finally:
+        for conn in (src, dump, restored):
+            if conn is not None:
+                conn.close()
         dump_path.unlink(missing_ok=True)
         restored_path.unlink(missing_ok=True)
 

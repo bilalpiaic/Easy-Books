@@ -2367,6 +2367,30 @@ class BillingEvent(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class PaddleCheckout(SQLModel, table=True):
+    """Server-issued Paddle checkout (#431).
+
+    The webhook grants a plan only when the paid price id matches this row,
+    and only for ``tenant_id``. Client ``custom_data.plan`` and
+    ``custom_data.tenant_id`` are not authorities. ``paddle_subscription_id``
+    is written once, on the event that fulfills a pending checkout, and later
+    cancel / past_due events follow that id.
+    """
+    __table_args__ = (
+        UniqueConstraint("checkout_ref", name="uq_paddle_checkout_ref"),
+        UniqueConstraint("paddle_subscription_id", name="uq_paddle_checkout_subscription"),
+    )
+    id: Optional[int] = Field(default=None, primary_key=True)
+    checkout_ref: str = Field(index=True)
+    tenant_id: int = Field(foreign_key="tenant.id", index=True)
+    plan: str
+    price_id: str
+    paddle_subscription_id: Optional[str] = Field(default=None, index=True)
+    status: str = Field(default="pending", index=True)  # pending|fulfilled|canceled
+    created_at: datetime = Field(default_factory=utc_now)
+    expires_at: datetime
+
+
 class TenantDeletionRequest(SQLModel, table=True):
     """30-day grace before a tenant purge (#432). Purge stays flag-gated."""
     id: Optional[int] = Field(default=None, primary_key=True)
