@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { apiFetch } from "@/lib/api"
+import { paddleInitStep } from "@/lib/paddleCheckout"
 import { licensePlanLabel } from "@/components/LicensePlanPicker"
 
 type Usage = {
@@ -84,14 +85,24 @@ export default function BillingPage() {
     setErr("")
     try {
       const r = await apiFetch<{
+        mode?: string
+        environment?: "sandbox" | "production"
         checkout_url?: string
         message?: string
         plan?: string
+        price_id?: string
+        client_token?: string
+        custom_data?: { checkout_ref: string }
         detail?: string
       }>("/api/billing/checkout", {
         method: "POST",
         body: JSON.stringify({ plan }),
       })
+      if (r.mode === "paddle" && r.client_token && r.price_id) {
+        await openPaddleCheckout(r)
+        setMsg("Paddle checkout is open. The plan changes when the signed webhook arrives.")
+        return
+      }
       if (r.checkout_url) {
         window.location.href = r.checkout_url
         return
@@ -248,11 +259,75 @@ export default function BillingPage() {
 
       <p className="text-xs text-[var(--text-muted)]">
         {standalone
-          ? "Cloud Stripe Checkout is disabled on standalone copies. Field staff encode plan + add-ons in the EB1 license token."
-          : "Live Stripe Checkout needs STRIPE_SECRET_KEY plus STRIPE_PRICE_STARTER / STRIPE_PRICE_PRO / STRIPE_PRICE_ENTERPRISE. Without a secret key, SaaS upgrades apply offline. Add-on SKUs are invoiced and entitled by Easy-Books (they are not self-serve Stripe products yet)."}
+          ? "Cloud card checkout is disabled on standalone copies. Field staff encode plan + add-ons in the EB1 license token."
+          : "Card checkout uses Paddle when PADDLE_CLIENT_TOKEN and PADDLE_PRICE_* are set. Stripe stays dormant. Without either rail, a development server applies the plan offline and production returns 503. Tenants who pay by bank transfer stay on an ops comp plan until the transfer is recorded — these cards do not collect that payment."}
       </p>
     </div>
   )
+}
+
+type PaddleCheckout = {
+  mode?: string
+  environment?: "sandbox" | "production"
+  price_id?: string
+  client_token?: string
+  custom_data?: { checkout_ref: string }
+}
+
+type PaddleJs = {
+  Environment: { set: (env: "sandbox" | "production") => void }
+  Initialize: (opts: { token: string }) => void
+  Checkout: {
+    open: (opts: {
+      items: { priceId: string; quantity: number }[]
+      customData?: Record<string, string>
+    }) => void
+  }
+}
+
+let paddleReady: Promise<PaddleJs> | null = null
+
+function loadPaddle(): Promise<PaddleJs> {
+  if (paddleReady) return paddleReady
+  paddleReady = new Promise((resolve, reject) => {
+    const existing = (window as Window & { Paddle?: PaddleJs }).Paddle
+    if (existing) {
+      resolve(existing)
+      return
+    }
+    const script = document.createElement("script")
+    script.src = "https://cdn.paddle.com/paddle/v2/paddle.js"
+    script.async = true
+    script.onload = () => {
+      const paddle = (window as Window & { Paddle?: PaddleJs }).Paddle
+      if (paddle) resolve(paddle)
+      else reject(new Error("Paddle.js loaded without a Paddle global"))
+    }
+    script.onerror = () => reject(new Error("Could not load Paddle.js"))
+    document.head.appendChild(script)
+  })
+  return paddleReady
+}
+
+let paddleInit: { token: string; environment: "sandbox" | "production" } | null = null
+
+async function openPaddleCheckout(checkout: PaddleCheckout) {
+  const paddle = await loadPaddle()
+  const environment = checkout.environment === "sandbox" ? "sandbox" : "production"
+  const token = checkout.client_token || ""
+  const step = paddleInitStep(paddleInit, { token, environment })
+  if (step.action === "mismatch") {
+    throw new Error("Paddle is already open for a different seller. Reload the page and try again.")
+  }
+  if (step.action === "init") {
+    paddle.Environment.set(step.environment)
+    paddle.Initialize({ token: step.token })
+    paddleInit = { token: step.token, environment: step.environment }
+  }
+  paddle.Checkout.open({
+    items: [{ priceId: checkout.price_id || "", quantity: 1 }],
+    customData: checkout.custom_data,
+  })
 }
 
 function Meter({ label, used, max }: { label: string; used: number; max: number }) {

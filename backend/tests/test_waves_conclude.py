@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from sqlmodel import Session, select
 
-from models import BillingEvent, Customer, Invoice, JournalEntry, Tenant, User, UserInvite
+from models import BillingEvent, Customer, Invoice, JournalEntry, PaddleCheckout, Tenant, User, UserInvite, utc_now
 from services.rls_catalog import tables_with_tenant_id
 from services.tenant_portability import payload_from_sqlite
 
@@ -287,29 +287,159 @@ def test_ops_provision_returns_invite_without_smtp(client, monkeypatch):
         assert s.get(Tenant, body["tenant_id"]) is not None
 
 
-def test_paddle_webhook_is_idempotent(client, monkeypatch):
-    auth = _signup(client, "paddle@co.test")
-    with _session(client) as s:
-        user = s.exec(select(User).where(User.email == "paddle@co.test")).one()
-        tenant_id = user.tenant_id
+def _paddle_prices(monkeypatch):
+    monkeypatch.setenv("PADDLE_CLIENT_TOKEN", "test_token")
+    monkeypatch.setenv("PADDLE_PRICE_STARTER", "pri_starter")
+    monkeypatch.setenv("PADDLE_PRICE_PRO", "pri_pro")
+    monkeypatch.setenv("PADDLE_PRICE_ENTERPRISE", "pri_enterprise")
     monkeypatch.delenv("PADDLE_WEBHOOK_SECRET", raising=False)
-    event = {
-        "event_id": "evt_1",
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+
+
+def _post_paddle(client, event: dict):
+    return client.post(
+        "/api/paddle/webhook",
+        content=json.dumps(event).encode(),
+        headers={"content-type": "application/json"},
+    )
+
+
+def _checkout_ref(client, auth, plan: str) -> str:
+    started = client.post("/api/billing/checkout", headers=auth, json={"plan": plan})
+    assert started.status_code == 200, started.text
+    body = started.json()
+    assert body["mode"] == "paddle"
+    assert body["environment"] == "sandbox"
+    assert set(body["custom_data"]) == {"checkout_ref"}
+    return body["custom_data"]["checkout_ref"]
+
+
+def test_paddle_webhook_trusts_the_paid_price_only(client, monkeypatch):
+    auth = _signup(client, "paddle@co.test")
+    other = _signup(client, "other@co.test")
+    assert other["Authorization"].startswith("Bearer ")
+    with _session(client) as s:
+        buyer_id = s.exec(select(User).where(User.email == "paddle@co.test")).one().tenant_id
+        other_id = s.exec(select(User).where(User.email == "other@co.test")).one().tenant_id
+    _paddle_prices(monkeypatch)
+    ref = _checkout_ref(client, auth, "pro")
+
+    named_only = _post_paddle(client, {
+        "event_id": "evt_named",
         "event_type": "subscription.created",
-        "data": {"custom_data": {"tenant_id": str(tenant_id), "plan": "pro"}},
+        "data": {"custom_data": {"tenant_id": str(buyer_id), "plan": "pro"}},
+    })
+    assert named_only.status_code == 200, named_only.text
+    assert named_only.json()["applied"] is False
+
+    cheap = _post_paddle(client, {
+        "event_id": "evt_cheap",
+        "event_type": "subscription.created",
+        "data": {
+            "id": "sub_cheap",
+            "custom_data": {
+                "checkout_ref": ref,
+                "tenant_id": str(other_id),
+                "plan": "enterprise",
+            },
+            "items": [{"price": {"id": "pri_starter"}}],
+        },
+    })
+    assert cheap.status_code == 200, cheap.text
+    assert cheap.json()["applied"] is False
+
+    mixed = _post_paddle(client, {
+        "event_id": "evt_mixed",
+        "event_type": "transaction.completed",
+        "data": {
+            "custom_data": {"checkout_ref": ref},
+            "items": [{"price": {"id": "pri_starter"}}, {"price": {"id": "pri_pro"}}],
+        },
+    })
+    assert mixed.json()["applied"] is False
+    with _session(client) as s:
+        assert s.get(Tenant, buyer_id).plan == "free"
+        assert s.get(Tenant, other_id).plan == "free"
+
+    paid = {
+        "event_id": "evt_paid",
+        "event_type": "subscription.created",
+        "data": {
+            "id": "sub_paid",
+            "custom_data": {
+                "checkout_ref": ref,
+                "tenant_id": str(other_id),
+                "plan": "enterprise",
+            },
+            "items": [{"price": {"id": "pri_pro"}}],
+        },
     }
-    raw = json.dumps(event).encode()
-    first = client.post("/api/paddle/webhook", content=raw, headers={"content-type": "application/json"})
-    second = client.post("/api/paddle/webhook", content=raw, headers={"content-type": "application/json"})
+    first = _post_paddle(client, paid)
+    second = _post_paddle(client, paid)
     assert first.status_code == 200, first.text
+    assert first.json()["applied"] is True
     assert second.json()["duplicate"] is True
     with _session(client) as s:
-        tenant = s.get(Tenant, tenant_id)
-        assert tenant.plan == "pro"
-        assert s.exec(select(BillingEvent).where(BillingEvent.event_id == "evt_1")).one()
+        buyer = s.get(Tenant, buyer_id)
+        assert buyer.plan == "pro"
+        assert buyer.max_users == 15
+        assert buyer.max_documents == 5000
+        assert buyer.subscription_status == "active"
+        assert buyer.is_suspended is False
+        assert s.get(Tenant, other_id).plan == "free"
+        row = s.exec(select(PaddleCheckout).where(PaddleCheckout.checkout_ref == ref)).one()
+        assert row.tenant_id == buyer_id
+        assert row.paddle_subscription_id == "sub_paid"
+        assert row.status == "fulfilled"
+
+    rebound = _post_paddle(client, {
+        "event_id": "evt_rebind",
+        "event_type": "subscription.created",
+        "data": {
+            "id": "sub_attacker",
+            "custom_data": {"checkout_ref": ref, "tenant_id": str(other_id), "plan": "enterprise"},
+            "items": [{"price": {"id": "pri_pro"}}],
+        },
+    })
+    assert rebound.json()["applied"] is False
+
+    stranger_cancel = _post_paddle(client, {
+        "event_id": "evt_stranger_cancel",
+        "event_type": "subscription.canceled",
+        "data": {"id": "sub_attacker", "custom_data": {"tenant_id": str(buyer_id), "plan": "pro"}},
+    })
+    assert stranger_cancel.json()["applied"] is False
+    with _session(client) as s:
+        assert s.get(Tenant, buyer_id).is_suspended is False
+        assert s.get(Tenant, other_id).is_suspended is False
+
+    downgraded = _post_paddle(client, {
+        "event_id": "evt_downgrade",
+        "event_type": "subscription.updated",
+        "data": {
+            "id": "sub_paid",
+            "custom_data": {"plan": "enterprise", "tenant_id": str(other_id)},
+            "items": [{"price": {"id": "pri_starter"}}],
+        },
+    })
+    assert downgraded.json()["applied"] is True
+    with _session(client) as s:
+        buyer = s.get(Tenant, buyer_id)
+        assert buyer.plan == "starter"
+        assert buyer.max_users == 5
+        assert s.get(Tenant, other_id).plan == "free"
+
     secret = "paddle-test-secret"
     monkeypatch.setenv("PADDLE_WEBHOOK_SECRET", secret)
-    signed = json.dumps({**event, "event_id": "evt_2"}).encode()
+    failed = {
+        "event_id": "evt_failed",
+        "event_type": "transaction.payment_failed",
+        "data": {
+            "subscription_id": "sub_paid",
+            "custom_data": {"tenant_id": str(other_id)},
+        },
+    }
+    signed = json.dumps(failed).encode()
     digest = hmac.new(secret.encode(), b"10:" + signed, hashlib.sha256).hexdigest()
     ok = client.post(
         "/api/paddle/webhook",
@@ -317,13 +447,80 @@ def test_paddle_webhook_is_idempotent(client, monkeypatch):
         headers={"content-type": "application/json", "paddle-signature": f"ts=10;h1={digest}"},
     )
     assert ok.status_code == 200, ok.text
+    assert ok.json()["applied"] is True
     bad = client.post(
         "/api/paddle/webhook",
         content=signed,
         headers={"content-type": "application/json", "paddle-signature": "ts=10;h1=dead"},
     )
     assert bad.status_code == 400
-    assert auth["Authorization"].startswith("Bearer ")
+    with _session(client) as s:
+        assert s.get(Tenant, buyer_id).subscription_status == "past_due"
+        assert s.get(Tenant, other_id).subscription_status is None
+
+    monkeypatch.delenv("PADDLE_WEBHOOK_SECRET", raising=False)
+    canceled = _post_paddle(client, {
+        "event_id": "evt_cancel",
+        "event_type": "subscription.canceled",
+        "data": {"custom_data": {"tenant_id": str(other_id), "checkout_ref": ref, "plan": "pro"}},
+    })
+    assert canceled.json()["applied"] is False
+    with _session(client) as s:
+        assert s.get(Tenant, buyer_id).is_suspended is False
+        assert s.get(Tenant, other_id).is_suspended is False
+    canceled = _post_paddle(client, {
+        "event_id": "evt_cancel_real",
+        "event_type": "subscription.canceled",
+        "data": {"id": "sub_paid", "custom_data": {"tenant_id": str(other_id)}},
+    })
+    assert canceled.json()["applied"] is True
+    with _session(client) as s:
+        buyer = s.get(Tenant, buyer_id)
+        assert buyer.plan == "starter"
+        assert buyer.is_suspended is True
+        assert buyer.subscription_status == "canceled"
+        assert s.get(Tenant, other_id).is_suspended is False
+
+
+def test_paid_plan_ignores_the_client_name(monkeypatch):
+    from services.paddle_billing import paid_plan
+
+    monkeypatch.setenv("PADDLE_PRICE_STARTER", "pri_same")
+    monkeypatch.setenv("PADDLE_PRICE_PRO", "pri_same")
+    monkeypatch.setenv("PADDLE_PRICE_ENTERPRISE", "pri_enterprise")
+    assert paid_plan({
+        "custom_data": {"plan": "enterprise"},
+        "items": [{"price": {"id": "pri_same"}}],
+    }) is None
+    assert paid_plan({
+        "custom_data": {"plan": "starter", "tenant_id": "9"},
+        "items": [{"price": {"id": "pri_enterprise"}}],
+    }) == "enterprise"
+
+
+def test_paddle_checkout_expires(client, monkeypatch):
+    auth = _signup(client, "stale@co.test")
+    with _session(client) as s:
+        tenant_id = s.exec(select(User).where(User.email == "stale@co.test")).one().tenant_id
+    _paddle_prices(monkeypatch)
+    ref = _checkout_ref(client, auth, "pro")
+    with _session(client) as s:
+        row = s.exec(select(PaddleCheckout).where(PaddleCheckout.checkout_ref == ref)).one()
+        row.expires_at = utc_now() - timedelta(minutes=1)
+        s.add(row)
+        s.commit()
+    stale = _post_paddle(client, {
+        "event_id": "evt_stale",
+        "event_type": "transaction.completed",
+        "data": {
+            "subscription_id": "sub_stale",
+            "custom_data": {"checkout_ref": ref, "plan": "enterprise"},
+            "items": [{"price": {"id": "pri_pro"}}],
+        },
+    })
+    assert stale.json()["applied"] is False
+    with _session(client) as s:
+        assert s.get(Tenant, tenant_id).plan == "free"
 
 
 def test_checkout_without_rails_is_offline_in_dev(client):

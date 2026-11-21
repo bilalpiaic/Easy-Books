@@ -7,9 +7,8 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 from sqlmodel import select
 
-from models import BillingEvent, Tenant
-from services.paddle_billing import signature_ok
-from services.saas import apply_plan_defaults
+from models import BillingEvent
+from services.paddle_billing import apply_paddle_notification, signature_ok
 from services.security_policy import is_production
 from .common import SessionDep
 
@@ -51,34 +50,5 @@ async def paddle_webhook(request: Request, session: SessionDep):
     if not _claim(session, event_id):
         return {"received": True, "duplicate": True}
 
-    etype = event.get("event_type") or event.get("alert_name")
-    data = event.get("data") or {}
-    custom = data.get("custom_data") or {}
-    tenant_id = custom.get("tenant_id")
-    plan = custom.get("plan")
-    tenant = None
-    if tenant_id:
-        try:
-            tenant = session.get(Tenant, int(tenant_id))
-        except (TypeError, ValueError):
-            tenant = None
-    if tenant and plan and etype in (
-        "subscription.created",
-        "subscription.updated",
-        "transaction.completed",
-    ):
-        apply_plan_defaults(tenant, plan)
-        tenant.subscription_status = "active"
-        tenant.is_suspended = False
-        session.add(tenant)
-        session.commit()
-    elif tenant and etype in ("subscription.canceled", "subscription.cancelled"):
-        tenant.is_suspended = True
-        tenant.subscription_status = "canceled"
-        session.add(tenant)
-        session.commit()
-    elif tenant and etype == "transaction.payment_failed":
-        tenant.subscription_status = "past_due"
-        session.add(tenant)
-        session.commit()
-    return {"received": True}
+    result = apply_paddle_notification(session, event)
+    return {"received": True, **result}

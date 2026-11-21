@@ -8,8 +8,8 @@ _Last reviewed: 2026-11-11. Product code through the mill, Studio, localization,
 
 **What is open.** [Epic #416](https://github.com/bilalpiaic/Easy-Books/issues/416) stays open for the host. Application issues #418–#428 and #430 are done (#470, #471). Still open:
 
-- **#429** — create the DigitalOcean App Platform app in **`sgp1`** and record a restore drill.
-- **#431** — a Paddle sandbox purchase that upgrades a plan. Stripe stays dormant.
+- **#429** — create the DigitalOcean App Platform app in **`sgp1`** and record a restore drill on that host. Operator steps: [`docs/PILOT_HOST.md`](PILOT_HOST.md). Local rehearsal tool: [`docs/RESTORE_DRILL.md`](RESTORE_DRILL.md).
+- **#431** — a Paddle sandbox purchase that upgrades a plan. Settings → Billing opens the Paddle overlay when price ids are set. The webhook grants the plan for the price that was paid, on the server-issued checkout, and ignores client `custom_data`. Stripe stays dormant. Bank transfer stays an ops comp plan ([`docs/PILOT_HOST.md`](PILOT_HOST.md)).
 - **#432** — soak, then turn on `RLS_ENFORCE`, `REFRESH_TOKENS_ENABLED`, and `PURGE_TENANTS`.
 
 Desktop, Compose, and script installers stay first-class. Vercel + Neon is the preview path. Spec: [`deploy/digitalocean/app.yaml`](../deploy/digitalocean/app.yaml).
