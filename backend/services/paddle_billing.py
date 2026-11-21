@@ -30,18 +30,51 @@ def paddle_configured() -> bool:
     return any(price_id(plan) for plan in _PLANS)
 
 
+def paddle_environment() -> str:
+    explicit = (os.environ.get("PADDLE_ENV") or "").strip().lower()
+    if explicit in ("sandbox", "production"):
+        return explicit
+    token = (os.environ.get("PADDLE_CLIENT_TOKEN") or os.environ.get("PADDLE_API_KEY") or "").strip()
+    if token.startswith("test_"):
+        return "sandbox"
+    return "production"
+
+
 def checkout_body(plan: str, tenant_id: int) -> dict:
     token = (os.environ.get("PADDLE_CLIENT_TOKEN") or os.environ.get("PADDLE_API_KEY") or "").strip()
+    environment = paddle_environment()
     return {
         "ok": True,
         "mode": "paddle",
+        "environment": environment,
         "checkout_url": None,
         "plan": plan,
         "price_id": price_id(plan),
         "client_token": token,
         "custom_data": {"tenant_id": str(tenant_id), "plan": plan},
-        "message": "Open Paddle checkout with this price id",
+        "message": f"Open Paddle {environment} checkout with this price id",
     }
+
+
+def plan_from_event(data: dict) -> str | None:
+    """Plan name from checkout custom_data, else the configured price id."""
+    custom = data.get("custom_data") or {}
+    named = str(custom.get("plan") or "").strip().lower()
+    if named in _PLANS:
+        return named
+    by_price = {price_id(plan): plan for plan in _PLANS if price_id(plan)}
+    for item in data.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        price = item.get("price")
+        pid = ""
+        if isinstance(price, dict):
+            pid = str(price.get("id") or "")
+        elif isinstance(price, str):
+            pid = price
+        if pid in by_price:
+            return by_price[pid]
+    return None
 
 
 def signature_ok(secret: str, raw: bytes, header: str) -> bool:

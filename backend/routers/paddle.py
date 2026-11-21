@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlmodel import select
 
 from models import BillingEvent, Tenant
-from services.paddle_billing import signature_ok
+from services.paddle_billing import plan_from_event, signature_ok
 from services.saas import apply_plan_defaults
 from services.security_policy import is_production
 from .common import SessionDep
@@ -55,7 +55,7 @@ async def paddle_webhook(request: Request, session: SessionDep):
     data = event.get("data") or {}
     custom = data.get("custom_data") or {}
     tenant_id = custom.get("tenant_id")
-    plan = custom.get("plan")
+    plan = plan_from_event(data)
     tenant = None
     if tenant_id:
         try:

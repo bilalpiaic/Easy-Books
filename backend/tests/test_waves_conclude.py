@@ -306,6 +306,10 @@ def test_paddle_webhook_is_idempotent(client, monkeypatch):
     with _session(client) as s:
         tenant = s.get(Tenant, tenant_id)
         assert tenant.plan == "pro"
+        assert tenant.max_users == 15
+        assert tenant.max_documents == 5000
+        assert tenant.subscription_status == "active"
+        assert tenant.is_suspended is False
         assert s.exec(select(BillingEvent).where(BillingEvent.event_id == "evt_1")).one()
     secret = "paddle-test-secret"
     monkeypatch.setenv("PADDLE_WEBHOOK_SECRET", secret)
@@ -323,6 +327,38 @@ def test_paddle_webhook_is_idempotent(client, monkeypatch):
         headers={"content-type": "application/json", "paddle-signature": "ts=10;h1=dead"},
     )
     assert bad.status_code == 400
+    monkeypatch.delenv("PADDLE_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("PADDLE_PRICE_PRO", "pri_pro")
+    by_price = {
+        "event_id": "evt_price",
+        "event_type": "transaction.completed",
+        "data": {
+            "custom_data": {"tenant_id": str(tenant_id)},
+            "items": [{"price": {"id": "pri_pro"}}],
+        },
+    }
+    priced = client.post(
+        "/api/paddle/webhook",
+        content=json.dumps(by_price).encode(),
+        headers={"content-type": "application/json"},
+    )
+    assert priced.status_code == 200, priced.text
+    canceled = {
+        "event_id": "evt_cancel",
+        "event_type": "subscription.canceled",
+        "data": {"custom_data": {"tenant_id": str(tenant_id), "plan": "pro"}},
+    }
+    gone = client.post(
+        "/api/paddle/webhook",
+        content=json.dumps(canceled).encode(),
+        headers={"content-type": "application/json"},
+    )
+    assert gone.status_code == 200, gone.text
+    with _session(client) as s:
+        tenant = s.get(Tenant, tenant_id)
+        assert tenant.plan == "pro"
+        assert tenant.is_suspended is True
+        assert tenant.subscription_status == "canceled"
     assert auth["Authorization"].startswith("Bearer ")
 
 
