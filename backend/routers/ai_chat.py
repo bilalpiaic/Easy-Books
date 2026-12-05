@@ -606,7 +606,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
     messages.append({"role": "user", "content": body.message})
     # Short tail (not the full MAX_HISTORY window) so triage can route a
     # topic-continuation follow-up like "what about last month?" correctly,
-    # without meaningfully adding to its already-tiny (max_tokens=20) cost.
+    # without meaningfully adding to its already-tiny (max_tokens=30) cost.
     history_tail = [
         {"role": m.role, "content": m.content[:500]}
         for m in reversed(history_rows)

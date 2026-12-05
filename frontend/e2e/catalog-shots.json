@@ -335,6 +335,11 @@
     "tenant": "services"
   },
   {
+    "id": "services--shop-floor",
+    "path": "/shop-floor",
+    "tenant": "services"
+  },
+  {
     "id": "services--journal",
     "path": "/journal",
     "tenant": "services"
