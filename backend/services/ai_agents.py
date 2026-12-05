@@ -500,6 +500,23 @@ AGENTS: dict[str, AgentDef] = {
         tools=("get_my_invois_logs", "get_invoice_my_invois_status"),
         required_module="my_invois",
     ),
+    "screen_help": AgentDef(
+        key="screen_help",
+        label="Help Agent",
+        trigger_hint=(
+            "How to use a screen, form, report, or workflow: navigation, steps, "
+            "which module or GL effect a feature has — not live figures from the books."
+        ),
+        system_prompt_fragment=(
+            "You help people use Easy-Books. Call search_product_help or list_product_help "
+            "and answer from the returned topic text (steps, explanation, GL notes, href). "
+            "Do not invent screens that were not returned. Use get_books_context if you need "
+            "the company's name, currency, business model, or installed modules. "
+            "You do not fetch live transactional data — route those questions to triage's "
+            "other specialists."
+        ),
+        tools=("search_product_help", "list_product_help", "get_books_context"),
+    ),
     "weighbridge": AgentDef(
         key="weighbridge",
         label="Weighbridge Agent",
@@ -565,6 +582,7 @@ AGENTS: dict[str, AgentDef] = {
             "get_trial_balance", "get_cash_flow", "get_top_customers",
             "list_report_sources", "run_custom_report",
             "list_agent_suggestions", "get_operations_summary",
+            "search_product_help", "get_books_context",
         ),
     ),
     "data_entry": AgentDef(

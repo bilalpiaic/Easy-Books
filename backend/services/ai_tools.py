@@ -1249,6 +1249,75 @@ def _exec_list_suggestions(session, user, tool_input):
     ]
 
 
+# ── Help catalog executors (PR 1: screen_help agent) ──
+
+def _exec_search_product_help(session, user, tool_input):
+    from services.product_help import search_product_help
+    q = (tool_input.get("query") or tool_input.get("question") or "").strip()
+    if not q:
+        raise ValueError("query is required.")
+    enabled = _enabled_modules(session, user)
+    return {
+        "topics": search_product_help(q, enabled, limit=3),
+        "installed_modules": sorted(enabled),
+    }
+
+
+def _exec_list_product_help(session, user, tool_input):
+    from services.product_help import list_product_help
+    enabled = _enabled_modules(session, user)
+    return list_product_help(
+        enabled,
+        kind=tool_input.get("kind"),
+        q=(tool_input.get("query") or "").strip() or None,
+        limit=min(int(tool_input.get("limit") or 30), 50),
+    )
+
+
+def _setting_value(session, tenant_id: int, key: str) -> str | None:
+    from models import Settings
+    row = session.exec(
+        select(Settings).where(
+            Settings.tenant_id == tenant_id,
+            Settings.key == key,
+        )
+    ).first()
+    return row.value if row and row.value else None
+
+
+def _exec_get_books_context(session, user, tool_input):
+    """Company identity for the signed-in tenant. No secrets, no other tenants."""
+    from models import Settings  # noqa: F811 - reimport for clarity
+    from routers.modules import _get_enabled
+
+    tenant = session.get(Tenant, user.tenant_id)
+    if not tenant:
+        raise ValueError("Tenant not found.")
+
+    # Settings is a KV table (tenant_id + key are the PK; value is a string).
+    # These three keys are the SettingsUpdate fields and the ones the rest of
+    # the product already reads:
+    #   company_name      — same lookup as ai_chat._get_company_name
+    #   currency          — kept in sync with Tenant.base_currency on write
+    #                       (settings.py:232–234). Fall back to the Tenant column
+    #                       when the KV row is missing.
+    #   fiscal_year_start — English month name ("january"…"december"), case-
+    #                       insensitive at the UI (datePresets.ts
+    #                       fiscalStartMonthFromSetting). DateRangePicker treats
+    #                       a missing/unknown value as January; this tool
+    #                       returns null when unset so the model does not invent
+    #                       a fiscal year.
+    return {
+        "company_name": _setting_value(session, user.tenant_id, "company_name") or "your company",
+        "currency": (
+            _setting_value(session, user.tenant_id, "currency") or tenant.base_currency
+        ),
+        "fiscal_year_start": _setting_value(session, user.tenant_id, "fiscal_year_start"),
+        "business_model": tenant.business_model,
+        "installed_modules": sorted(_get_enabled(tenant)),
+    }
+
+
 # ── Module-specific executors (PR 2: weighbridge, pos_desk, ecom_sync, plc_floor) ──
 
 def _exec_wb_summary(session, user, tool_input):
@@ -1360,6 +1429,7 @@ def _exec_list_plc_events(session, user, tool_input):
         event_type=tool_input.get("event_type"),
         machine_code=tool_input.get("machine_code"),
     )
+
 
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -3057,6 +3127,53 @@ _TOOLS: tuple[ToolDef, ...] = (
         input_schema=_EMPTY_SCHEMA,
         label="Checking operations summary…",
         executor=_exec_operations_summary,
+    ),
+    # ── Help catalog tools (PR 1) ──
+    ToolDef(
+        name="search_product_help",
+        description=(
+            "Search the product help catalog by query string. Returns at most 3 topics "
+            "describing screens, forms, reports, and workflows, filtered by installed modules. "
+            "Each result includes navigation href, explanation, steps, GL notes, and tags."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query (e.g. 'invoice', 'payroll', 'gate inward')"},
+            },
+            "required": ["query"],
+        },
+        label="Searching the help catalog…",
+        executor=_exec_search_product_help,
+    ),
+    ToolDef(
+        name="list_product_help",
+        description=(
+            "List product help topics with optional filters by kind (tenant/segment/workflow/form/report/screen) "
+            "and query string. Returns topics filtered by installed modules."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "description": "Optional kind filter (tenant/segment/workflow/form/report/screen)"},
+                "query": {"type": "string", "description": "Optional query string for token-subset filtering"},
+                "limit": {"type": "integer", "description": "Max results (default 30, max 50)"},
+            },
+            "required": [],
+        },
+        label="Listing screens and reports…",
+        executor=_exec_list_product_help,
+    ),
+    ToolDef(
+        name="get_books_context",
+        description=(
+            "Get company identity and configuration for the current tenant: company name, "
+            "currency, fiscal year start month, business model, and installed modules. "
+            "No secrets, no other tenants."
+        ),
+        input_schema=_EMPTY_SCHEMA,
+        label="Reading company settings…",
+        executor=_exec_get_books_context,
     ),
     # ── Weighbridge tools (PR 2) ──
     ToolDef(

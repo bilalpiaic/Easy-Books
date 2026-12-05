@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build"
+    "build-storybook": "storybook build",
+    "export-product-help": "esbuild scripts/export-product-help.ts --bundle --platform=node --format=cjs --outfile=../backend/services/data/_export-product-help.cjs --alias:@=./src && node ../backend/services/data/_export-product-help.cjs && rm -f ../backend/services/data/_export-product-help.cjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.6.9",
