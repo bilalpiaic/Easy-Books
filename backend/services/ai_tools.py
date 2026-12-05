@@ -135,6 +135,12 @@ from routers.spinning_reports import (
     cost_per_kg_report as spinning_cost_per_kg,
     dispatch_register as spinning_dispatch_register,
 )
+from routers.weighbridge import hub_summary as wb_hub_summary, list_tickets as wb_list_tickets, get_ticket as wb_get_ticket
+from routers.pos import list_registers as pos_list_registers, list_shifts as pos_list_shifts, get_shift as pos_get_shift
+from routers.ecommerce import list_providers as ecom_list_providers, list_connections as ecom_list_connections, list_imports as ecom_list_imports
+from routers.plc import list_devices as plc_list_devices, get_summary as plc_get_summary, list_events as plc_list_events
+from services.ecommerce_sync import ser_connection as ecom_ser_connection
+from models_ecommerce import EcommerceProductMap
 
 # Oversized tool results are truncated before they re-enter the LLM loop —
 # unpaginated reports (per-product/per-customer lists) can otherwise blow the
@@ -1243,6 +1249,8 @@ def _exec_list_suggestions(session, user, tool_input):
     ]
 
 
+# ── Help catalog executors (PR 1: screen_help agent) ──
+
 def _exec_search_product_help(session, user, tool_input):
     from services.product_help import search_product_help
     q = (tool_input.get("query") or tool_input.get("question") or "").strip()
@@ -1308,6 +1316,120 @@ def _exec_get_books_context(session, user, tool_input):
         "business_model": tenant.business_model,
         "installed_modules": sorted(_get_enabled(tenant)),
     }
+
+
+# ── Module-specific executors (PR 2: weighbridge, pos_desk, ecom_sync, plc_floor) ──
+
+def _exec_wb_summary(session, user, tool_input):
+    """Weighbridge hub summary (today's net kg, ticket counts)."""
+    return wb_hub_summary(user, session)
+
+
+def _exec_wb_register(session, user, tool_input):
+    """Weighbridge ticket register (paginated, slim)."""
+    limit = min(int(tool_input.get("limit") or 25), 25)
+    return wb_list_tickets(
+        user, session,
+        skip=tool_input.get("skip", 0),
+        limit=limit,
+        q=tool_input.get("q", ""),
+        status=tool_input.get("status"),
+        start=tool_input.get("start"),
+        end=tool_input.get("end"),
+        direction=tool_input.get("direction"),
+    )
+
+
+def _exec_wb_ticket(session, user, tool_input):
+    """Single weighbridge ticket by id."""
+    ticket_id = _require_id(tool_input, "id", "get_wb_register")
+    return wb_get_ticket(ticket_id, user, session)
+
+
+def _exec_list_pos_registers(session, user, tool_input):
+    """List POS registers."""
+    return pos_list_registers(session, user)
+
+
+def _exec_list_pos_shifts(session, user, tool_input):
+    """List POS shifts with optional status filter."""
+    limit = min(int(tool_input.get("limit") or 25), 25)
+    return pos_list_shifts(session, user, status=tool_input.get("status"), limit=limit)
+
+
+def _exec_pos_shift_totals(session, user, tool_input):
+    """Get one shift's totals — WITHOUT the per-sale array (slim payload)."""
+    shift_id = _require_id(tool_input, "shift_id", "list_pos_shifts")
+    full = pos_get_shift(shift_id, session, user)
+    # Drop the sales array as per design doc requirement
+    full.pop("sales", None)
+    return full
+
+
+def _exec_list_ecom_providers(session, user, tool_input):
+    """List e-commerce provider catalog (public ids/labels)."""
+    return ecom_list_providers(user, session)
+
+
+def _exec_list_ecom_connections(session, user, tool_input):
+    """List e-commerce connections — NEVER expose tokens (strip access_token_masked + has_secret)."""
+    rows = ecom_list_connections(user, session)
+    # Strip token fields as per design doc requirement
+    for conn in rows:
+        conn.pop("access_token_masked", None)
+        conn.pop("has_secret", None)
+    return rows
+
+
+def _exec_list_ecom_imports(session, user, tool_input):
+    """List recent e-commerce order imports for one connection."""
+    connection_id = _require_id(tool_input, "connection_id", "list_ecom_connections")
+    limit = min(int(tool_input.get("limit") or 25), 25)
+    return ecom_list_imports(connection_id, user, session, limit=limit)
+
+
+def _exec_ecom_mapping_counts(session, user, tool_input):
+    """Count mapped products per connection — tenant-scoped COUNT, no tokens."""
+    from sqlalchemy import func
+    # Tenant-scoped query to count mapped products per connection
+    stmt = (
+        select(
+            EcommerceProductMap.connection_id,
+            func.count(EcommerceProductMap.id).label("mapped_count"),
+        )
+        .where(EcommerceProductMap.tenant_id == user.tenant_id)
+        .group_by(EcommerceProductMap.connection_id)
+    )
+    rows = session.exec(stmt).all()
+    return [
+        {"connection_id": int(conn_id), "mapped_count": int(count)}
+        for conn_id, count in rows
+    ]
+
+
+def _exec_list_plc_devices(session, user, tool_input):
+    """List shop-floor PLC devices."""
+    active_only = tool_input.get("active_only", False)
+    return plc_list_devices(user, session, active_only=active_only)
+
+
+def _exec_plc_summary(session, user, tool_input):
+    """Shop-floor PLC event summary (applied vs pending)."""
+    return plc_get_summary(user, session)
+
+
+def _exec_list_plc_events(session, user, tool_input):
+    """List shop-floor PLC events (paginated)."""
+    limit = min(int(tool_input.get("limit") or 25), 25)
+    return plc_list_events(
+        user, session,
+        skip=tool_input.get("skip", 0),
+        limit=limit,
+        status=tool_input.get("status"),
+        event_type=tool_input.get("event_type"),
+        machine_code=tool_input.get("machine_code"),
+    )
+
 
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -3006,6 +3128,7 @@ _TOOLS: tuple[ToolDef, ...] = (
         label="Checking operations summary…",
         executor=_exec_operations_summary,
     ),
+    # ── Help catalog tools (PR 1) ──
     ToolDef(
         name="search_product_help",
         description=(
@@ -3051,6 +3174,191 @@ _TOOLS: tuple[ToolDef, ...] = (
         input_schema=_EMPTY_SCHEMA,
         label="Reading company settings…",
         executor=_exec_get_books_context,
+    ),
+    # ── Weighbridge tools (PR 2) ──
+    ToolDef(
+        name="get_wb_summary",
+        description=(
+            "Get weighbridge hub summary: today's net kg, ticket counts by status/direction. "
+            "Weighbridge tickets are memo/ops only and do not post to the GL."
+        ),
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking weighbridge summary…",
+        executor=_exec_wb_summary,
+        required_module="weighbridge",
+    ),
+    ToolDef(
+        name="get_wb_register",
+        description=(
+            "Get weighbridge ticket register (paginated list of tickets). Optional filters: "
+            "q (search), status, start/end dates, direction (inbound|outbound). Limit capped at 25."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "skip": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "q": {"type": "string"},
+                "status": {"type": "string"},
+                "start": {"type": "string", "description": "YYYY-MM-DD"},
+                "end": {"type": "string", "description": "YYYY-MM-DD"},
+                "direction": {"type": "string"},
+            },
+            "required": [],
+        },
+        label="Fetching weighbridge register…",
+        executor=_exec_wb_register,
+        required_module="weighbridge",
+    ),
+    ToolDef(
+        name="get_wb_ticket",
+        description="Get one weighbridge ticket by id (from get_wb_register).",
+        input_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "required": ["id"],
+        },
+        label="Fetching weighbridge ticket…",
+        executor=_exec_wb_ticket,
+        required_module="weighbridge",
+    ),
+    # ── POS tools (PR 2) ──
+    ToolDef(
+        name="list_pos_registers",
+        description="List all POS registers for this tenant (desk terminals).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Listing POS registers…",
+        executor=_exec_list_pos_registers,
+        required_module="pos",
+    ),
+    ToolDef(
+        name="list_pos_shifts",
+        description=(
+            "List POS shifts (open or closed). Optional status filter. Limit capped at 25."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "description": "open or closed"},
+                "limit": {"type": "integer"},
+            },
+            "required": [],
+        },
+        label="Listing POS shifts…",
+        executor=_exec_list_pos_shifts,
+        required_module="pos",
+    ),
+    ToolDef(
+        name="get_pos_shift_totals",
+        description=(
+            "Get one shift's header totals (sale count, expected cash) — does NOT include "
+            "individual sale lines (use list_pos_shifts first to get the shift_id)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"shift_id": {"type": "integer"}},
+            "required": ["shift_id"],
+        },
+        label="Fetching POS shift totals…",
+        executor=_exec_pos_shift_totals,
+        required_module="pos",
+    ),
+    # ── E-commerce tools (PR 2) ──
+    ToolDef(
+        name="list_ecom_providers",
+        description="List available e-commerce provider catalog (platform types).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Listing e-commerce providers…",
+        executor=_exec_list_ecom_providers,
+        required_module="ecommerce",
+    ),
+    ToolDef(
+        name="list_ecom_connections",
+        description=(
+            "List e-commerce store connections for this tenant. Returns connection metadata "
+            "and sync status — NEVER includes access tokens or credentials."
+        ),
+        input_schema=_EMPTY_SCHEMA,
+        label="Listing e-commerce connections…",
+        executor=_exec_list_ecom_connections,
+        required_module="ecommerce",
+    ),
+    ToolDef(
+        name="list_ecom_imports",
+        description=(
+            "List recent e-commerce order imports for one connection_id (from list_ecom_connections). "
+            "Limit capped at 25."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "connection_id": {"type": "integer"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["connection_id"],
+        },
+        label="Listing e-commerce imports…",
+        executor=_exec_list_ecom_imports,
+        required_module="ecommerce",
+    ),
+    ToolDef(
+        name="get_ecom_mapping_counts",
+        description=(
+            "Get product mapping counts per e-commerce connection (how many products are mapped). "
+            "Returns connection_id and mapped_count for each connection."
+        ),
+        input_schema=_EMPTY_SCHEMA,
+        label="Counting mapped products…",
+        executor=_exec_ecom_mapping_counts,
+        required_module="ecommerce",
+    ),
+    # ── Shop Floor PLC tools (PR 2) ──
+    ToolDef(
+        name="list_plc_devices",
+        description=(
+            "List shop-floor PLC devices (mill machines). Optional active_only filter. "
+            "Read-only — does not ingest or apply events."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"active_only": {"type": "boolean"}},
+            "required": [],
+        },
+        label="Listing PLC devices…",
+        executor=_exec_list_plc_devices,
+        required_module="shop_floor",
+    ),
+    ToolDef(
+        name="get_plc_summary",
+        description=(
+            "Get shop-floor PLC event summary (recent event counts, applied vs pending). "
+            "Read-only — does not ingest or apply events."
+        ),
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking PLC summary…",
+        executor=_exec_plc_summary,
+        required_module="shop_floor",
+    ),
+    ToolDef(
+        name="list_plc_events",
+        description=(
+            "List shop-floor PLC events (machine readings) with optional filters: status, "
+            "event_type, machine_code. Limit capped at 25. Read-only."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "skip": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "status": {"type": "string"},
+                "event_type": {"type": "string"},
+                "machine_code": {"type": "string"},
+            },
+            "required": [],
+        },
+        label="Listing PLC events…",
+        executor=_exec_list_plc_events,
+        required_module="shop_floor",
     ),
 )
 

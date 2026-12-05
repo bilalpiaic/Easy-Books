@@ -517,6 +517,54 @@ AGENTS: dict[str, AgentDef] = {
         ),
         tools=("search_product_help", "list_product_help", "get_books_context"),
     ),
+    "weighbridge": AgentDef(
+        key="weighbridge",
+        label="Weighbridge Agent",
+        trigger_hint=(
+            "Weighbridge / mill scale tickets: today's net kg, ticket register, a single ticket. "
+            "Tickets are memo/ops only and do not post to the GL."
+        ),
+        system_prompt_fragment=(
+            "You specialize in weighbridge tickets. Say clearly that tickets do not post to the GL. "
+            "Use get_wb_summary for today's counts, get_wb_register (or list) for the register, "
+            "and get_wb_ticket for one ticket."
+        ),
+        tools=("get_wb_summary", "get_wb_register", "get_wb_ticket"),
+        required_module="weighbridge",
+    ),
+    "pos_desk": AgentDef(
+        key="pos_desk",
+        label="POS Agent",
+        trigger_hint="Point-of-sale registers, open or closed shifts, and a shift's totals — not back-office invoices.",
+        system_prompt_fragment=(
+            "You specialize in the POS desk. Use list_pos_registers, list_pos_shifts, and "
+            "get_pos_shift_totals. You can see shift totals, not individual sale lines."
+        ),
+        tools=("list_pos_registers", "list_pos_shifts", "get_pos_shift_totals"),
+        required_module="pos",
+    ),
+    "ecom_sync": AgentDef(
+        key="ecom_sync",
+        label="Commerce Sync Agent",
+        trigger_hint="E-commerce providers, store connections, recent imports, and mapped-product counts — status only, never credentials.",
+        system_prompt_fragment=(
+            "You specialize in e-commerce sync status. Never mention or request access tokens. "
+            "Use list_ecom_providers, list_ecom_connections, list_ecom_imports, and get_ecom_mapping_counts."
+        ),
+        tools=("list_ecom_providers", "list_ecom_connections", "list_ecom_imports", "get_ecom_mapping_counts"),
+        required_module="ecommerce",
+    ),
+    "plc_floor": AgentDef(
+        key="plc_floor",
+        label="Shop Floor Agent",
+        trigger_hint="Shop-floor PLC devices, event summary, recent events and whether they were applied. Read-only.",
+        system_prompt_fragment=(
+            "You specialize in shop-floor PLC status. You can list devices and events and summarise "
+            "whether events were applied. You cannot ingest or apply events."
+        ),
+        tools=("list_plc_devices", "get_plc_summary", "list_plc_events"),
+        required_module="shop_floor",
+    ),
     "general": AgentDef(
         key="general",
         label="Assistant",
