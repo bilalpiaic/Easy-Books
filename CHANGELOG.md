@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to Easy-Books will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [3.2.0] - 2026-12-05
+
+### Added
+
+#### AI Assistant Expansion
+- **New AI agents (5 total):** Added module-specific specialist agents for expanded coverage
+  - `screen_help` - Always-on help agent for navigating screens, forms, reports, and workflows
+  - `weighbridge` - Weighbridge operations agent (memo/ops, no GL posting)
+  - `pos_desk` - Point-of-sale agent for POS registers and shift totals
+  - `ecom_sync` - E-commerce sync agent for providers, connections, and import tracking
+  - `plc_floor` - Shop-floor PLC agent for device monitoring and event tracking
+
+- **New AI tools (36 total):** Read-only tools across all functional areas
+  - **Product help (3 tools):** `search_product_help`, `list_product_help`, `get_books_context` - Search the product catalog and retrieve company context
+  - **Weighbridge (3 tools):** `get_wb_summary`, `get_wb_register`, `get_wb_ticket` - Weighbridge ticket operations
+  - **POS (3 tools):** `list_pos_registers`, `list_pos_shifts`, `get_pos_shift_totals` - Point-of-sale operations
+  - **E-commerce (4 tools):** `list_ecom_providers`, `list_ecom_connections`, `list_ecom_imports`, `get_ecom_mapping_counts` - E-commerce sync operations (tokens never exposed)
+  - **Shop floor (3 tools):** `list_plc_devices`, `get_plc_summary`, `list_plc_events` - PLC device monitoring
+  - **Document search (1 tool):** `search_documents` - Universal search across 23 document types (invoices, bills, POs, GRNs, payroll runs, etc.) with tenant-scoping and permission-gating
+  - **Financial reports (6 tools):** `get_wht_report`, `get_cit_worksheet`, `get_dimensional_pl`, `get_tax_return`, `get_contract_balances`, `get_period_close_status` - Additional financial reporting
+  - **Banking (3 tools):** `list_reconciliations`, `get_recon_unmatched`, `get_bank_feed_status` - Bank reconciliation and feed status (no tokens exposed)
+  - **Operations (8 tools):** `get_deferred_remaining`, `get_stock_by_warehouse`, `get_dialysis_schedule`, `get_tp_dashboard`, spinning calculators (yield/blend/spindle), weaving calculators (preview/sizing) - Module-specific operational KPIs and calculators
+  - **Approvals (1 tool):** `list_pending_approvals` - List pending approval requests across all document types
+
+- **Product help catalog:** 388 exported help topics with module filtering and relevance-ranked search
+
+#### Platform
+- **Linux ARM64 support:** Native ARM64 .deb package for Linux installations on ARM hardware
+- **Paddle checkout:** Integration for SaaS billing pilot
+
+### Changed
+- **AI tool count:** Expanded from 115 to 151 tools (+36)
+- **AI agent count:** Remains at 34 agents with 15 agents gaining new tools
+- **Tool coverage:** All new tools are read-only, tenant-scoped, and permission-gated
+
+### Security
+- E-commerce and banking tools never expose access tokens or secrets
+- All document search queries enforce tenant isolation and module/permission gates
+- 15k-character output cap on all AI tool responses
+
+---
+
+## [3.1.15] - 2026-11-XX
+
+Previous releases are not documented in this changelog.
+See git history for details: `git log --oneline v3.1.15`
