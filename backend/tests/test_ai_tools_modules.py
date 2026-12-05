@@ -105,6 +105,7 @@ def test_module_tools_smoke(client: TestClient):
             "get_product_performance": {},
             "get_product_valuation": {},
             "find_product": {"query": "wid"},
+            "get_stock_by_warehouse": {},  # PR3
             # hrm — (user, session) arg order inside
             "get_hrm_summary": {},
             "get_attendance_summary": {"year": 2026, "month": 7},
@@ -118,6 +119,7 @@ def test_module_tools_smoke(client: TestClient):
             "get_hc_revenue_by_type": {},
             "get_patient_statement": {"patient_id": patient_id},
             "find_patient": {"query": "pat"},
+            "get_dialysis_schedule": {},  # PR3
             # telecom
             "get_telecom_dashboard": {},
             "get_commission_aging": {},
@@ -149,6 +151,8 @@ def test_module_tools_smoke(client: TestClient):
             "get_contract_control": {"contract_id": wv_contract_id},
             "get_weaving_customer_kpi": {},
             "find_wv_contract": {"query": "WC"},
+            "preview_weaving": {},  # PR3
+            "preview_sizing": {},  # PR3
             # spinning
             "get_spinning_dashboard": {},
             "get_spinning_daily": {},
@@ -156,12 +160,16 @@ def test_module_tools_smoke(client: TestClient):
             "get_spinning_waste": {},
             "get_spinning_cost_per_kg": {},
             "get_spinning_dispatch": {},
+            "calc_spinning_yield": {},  # PR3
+            "calc_blend": {},  # PR3
+            "calc_spindle": {},  # PR3
             # textile_processing
             "get_tp_lot_register": {},
             "get_tp_rejection_register": {},
             "get_tp_stock_ledger": {},
             "get_tp_ppc_stage": {},
             "find_tp_lot": {"query": "GL"},
+            "get_tp_dashboard": {},  # PR3
             # production scrap
             "get_scrap_by_reason": {},
             # localization

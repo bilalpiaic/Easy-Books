@@ -23,7 +23,12 @@ from typing import Any, Callable, Iterable
 from sqlmodel import Session, select
 
 from models import (
-    Account, AnalyticAccount, Customer, Employee, Invoice, Product, Tenant, User, Vendor,
+    Account, AccountingPeriod, AnalyticAccount, Bill, BomHeader, CloseChecklistItem,
+    ComparativeStatement, CreditNote, Customer, CustomerAdvance, DebitNote, Employee,
+    ExpenseClaim, GateInward, GateOutward, GoodsReceiptNote, Invoice, JournalEntry,
+    LeaveRequest, PayrollRun, PickList, Product, ProductionOrder, PromoRule,
+    PurchaseDemand, PurchaseOrder, Settings, StockTransfer, StoreIssue, Tenant,
+    Transaction, User, Vendor, VendorAdvance, VendorQuotation, VendorQuotationLine,
 )
 from models_healthcare import HcPatient
 from models_telecom import RsoAgent
@@ -1430,6 +1435,861 @@ def _exec_list_plc_events(session, user, tool_input):
         machine_code=tool_input.get("machine_code"),
     )
 
+
+# ── PR 3: search_documents, report wrappers, approvals ───────────────────────
+
+def _no_access(resource: str) -> dict:
+    """Short denial payload for permission-gated tools."""
+    return {"error": "no access", "resource": resource}
+
+
+def _denied(session, user, resource_key: str) -> dict | None:
+    """Check permission and return denial payload if none, else None."""
+    from services.permissions import get_effective_permission
+    if get_effective_permission(user, resource_key, session) == "none":
+        return _no_access(resource_key)
+    return None
+
+
+def _exec_search_documents(session, user, tool_input):
+    """Search documents across 23 types — tenant-scoped, permission-gated, capped at 25."""
+    from models import (
+        Bill, BomHeader, ComparativeStatement, CreditNote, CustomerAdvance,
+        DebitNote, ExpenseClaim, GateInward, GateOutward, GoodsReceiptNote,
+        LeaveRequest, PayrollRun, PickList, ProductionOrder, PromoRule,
+        PurchaseDemand, PurchaseOrder, StockTransfer, StoreIssue,
+        Transaction, JournalEntry, VendorAdvance, VendorQuotation,
+        VendorQuotationLine,
+    )
+    from sqlalchemy import func
+
+    doc_type = (tool_input.get("doc_type") or "").strip()
+    if not doc_type:
+        raise ValueError("doc_type is required")
+
+    # 23-type whitelist with module + permission gates
+    DOC_TYPES = {
+        "invoice": {"model": Invoice, "perm": "invoices", "modules": ["base"]},
+        "bill": {"model": Bill, "perm": "bills", "modules": ["base"]},
+        "credit_note": {"model": CreditNote, "perm": "credit_notes", "modules": ["base"]},
+        "debit_note": {"model": DebitNote, "perm": "debit_notes", "modules": ["base"]},
+        "customer_advance": {"model": CustomerAdvance, "perm": "advances", "modules": ["base"]},
+        "vendor_advance": {"model": VendorAdvance, "perm": "advances", "modules": ["base"]},
+        "journal": {"model": Transaction, "perm": "journal_entry", "modules": ["base"]},
+        "promo_rule": {"model": PromoRule, "perm": "invoices", "modules": ["base"]},
+        "purchase_demand": {"model": PurchaseDemand, "perm": "purchase.demand", "modules": ["purchase_store"]},
+        "quotation": {"model": VendorQuotation, "perm": "purchase.comparative", "modules": ["purchase_store"]},
+        "comparative": {"model": ComparativeStatement, "perm": "purchase.comparative", "modules": ["purchase_store"]},
+        "po": {"model": PurchaseOrder, "perm": "purchase_orders", "modules": ["purchase_store"]},
+        "gate_inward": {"model": GateInward, "perm": "purchase.gate", "modules": ["purchase_store"]},
+        "gate_outward": {"model": GateOutward, "perm": "store.gate_outward", "modules": ["purchase_store"]},
+        "store_issue": {"model": StoreIssue, "perm": "store.issue", "modules": ["purchase_store"]},
+        "stock_transfer": {"model": StockTransfer, "perm": "inventory.transfer", "modules": ["inventory"]},
+        "pick_list": {"model": PickList, "perm": "inventory.pick", "modules": ["inventory"]},
+        "production_order": {"model": ProductionOrder, "perm": "production_orders", "modules": ["production"]},
+        "bom": {"model": BomHeader, "perm": "bom", "modules": ["production"]},
+        "grn": {"model": GoodsReceiptNote, "perm": "grn", "modules": ["purchase_store", "production"]},  # dual-homed
+        "payroll_run": {"model": PayrollRun, "perm": "payroll", "modules": ["hrm"]},
+        "leave_request": {"model": LeaveRequest, "perm": "leave", "modules": ["hrm"]},
+        "expense_claim": {"model": ExpenseClaim, "perm": "expense_claims", "modules": ["hrm"]},
+    }
+
+    if doc_type not in DOC_TYPES:
+        return {"error": "unknown doc_type"}
+
+    spec = DOC_TYPES[doc_type]
+    enabled = _enabled_modules(session, user)
+
+    # Module gate: GRN is dual-homed (purchase_store OR production)
+    if doc_type == "grn":
+        if not any(m in enabled for m in spec["modules"]):
+            return {"error": "module not installed", "modules": spec["modules"]}
+    else:
+        if not all(m in enabled for m in spec["modules"]):
+            return {"error": "module not installed", "modules": spec["modules"]}
+
+    # Permission gate
+    denied_payload = _denied(session, user, spec["perm"])
+    if denied_payload:
+        return denied_payload
+
+    # Build query
+    Model = spec["model"]
+    limit = min(int(tool_input.get("limit") or 25), 25)
+    q = (tool_input.get("q") or "").strip()
+    status_filter = (tool_input.get("status") or "").strip()
+    start = tool_input.get("start")
+    end = tool_input.get("end")
+
+    stmt = select(Model).where(Model.tenant_id == user.tenant_id)
+
+    # Type-specific columns and filters
+    if doc_type == "invoice":
+        stmt = stmt.outerjoin(Customer, Invoice.customer_id == Customer.id)
+        if q:
+            stmt = stmt.where(Invoice.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(Invoice.status == status_filter)
+        if start:
+            stmt = stmt.where(Invoice.issue_date >= start)
+        if end:
+            stmt = stmt.where(Invoice.issue_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.issue_date,
+                "party": r.customer_name or (session.get(Customer, r.customer_id).name if r.customer_id else None),
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "bill":
+        stmt = stmt.outerjoin(Vendor, Bill.vendor_id == Vendor.id)
+        if q:
+            stmt = stmt.where(Bill.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(Bill.status == status_filter)
+        if start:
+            stmt = stmt.where(Bill.bill_date >= start)
+        if end:
+            stmt = stmt.where(Bill.bill_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.bill_date,
+                "party": r.vendor_name or (session.get(Vendor, r.vendor_id).name if r.vendor_id else None),
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "credit_note":
+        stmt = stmt.outerjoin(Customer, CreditNote.customer_id == Customer.id)
+        if q:
+            stmt = stmt.where(CreditNote.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(CreditNote.status == status_filter)
+        if start:
+            stmt = stmt.where(CreditNote.issue_date >= start)
+        if end:
+            stmt = stmt.where(CreditNote.issue_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.issue_date,
+                "party": r.customer_name or (session.get(Customer, r.customer_id).name if r.customer_id else None),
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "debit_note":
+        stmt = stmt.outerjoin(Vendor, DebitNote.vendor_id == Vendor.id)
+        if q:
+            stmt = stmt.where(DebitNote.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(DebitNote.status == status_filter)
+        if start:
+            stmt = stmt.where(DebitNote.issue_date >= start)
+        if end:
+            stmt = stmt.where(DebitNote.issue_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.issue_date,
+                "party": r.vendor_name or (session.get(Vendor, r.vendor_id).name if r.vendor_id else None),
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "customer_advance":
+        stmt = stmt.outerjoin(Customer, CustomerAdvance.customer_id == Customer.id)
+        if q:
+            stmt = stmt.where(CustomerAdvance.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(CustomerAdvance.status == status_filter)
+        if start:
+            stmt = stmt.where(CustomerAdvance.date >= start)
+        if end:
+            stmt = stmt.where(CustomerAdvance.date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.date,
+                "party": session.get(Customer, r.customer_id).name if r.customer_id else None,
+                "status": r.status,
+                "amount": float(r.amount) if r.amount else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "vendor_advance":
+        stmt = stmt.outerjoin(Vendor, VendorAdvance.vendor_id == Vendor.id)
+        if q:
+            stmt = stmt.where(VendorAdvance.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(VendorAdvance.status == status_filter)
+        if start:
+            stmt = stmt.where(VendorAdvance.date >= start)
+        if end:
+            stmt = stmt.where(VendorAdvance.date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.date,
+                "party": session.get(Vendor, r.vendor_id).name if r.vendor_id else None,
+                "status": r.status,
+                "amount": float(r.amount) if r.amount else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "journal":
+        stmt = stmt.where(Transaction.voucher_type == "JV")
+        if q:
+            stmt = stmt.where(Transaction.jv_number.ilike(f"%{q}%"))
+        if start:
+            stmt = stmt.where(Transaction.date >= start)
+        if end:
+            stmt = stmt.where(Transaction.date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = []
+        for r in rows:
+            # Sum debits for this transaction
+            amount_sum = session.exec(
+                select(func.sum(JournalEntry.debit)).where(
+                    JournalEntry.tenant_id == user.tenant_id,
+                    JournalEntry.transaction_id == r.id,
+                )
+            ).first() or 0
+            items.append({
+                "id": r.id,
+                "number": r.jv_number,
+                "date": r.date,
+                "party": r.party,
+                "status": "reversed" if r.is_reversed else "posted",
+                "amount": float(amount_sum) if amount_sum else None,
+            })
+
+    elif doc_type == "promo_rule":
+        if q:
+            stmt = stmt.where(PromoRule.name.ilike(f"%{q}%"))
+        if start:
+            stmt = stmt.where(PromoRule.start_date >= start)
+        if end:
+            stmt = stmt.where(PromoRule.start_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.name,
+                "date": r.start_date,
+                "party": None,
+                "status": "active" if r.is_active else "inactive",
+                "amount": float(r.discount_value) if r.discount_value else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "purchase_demand":
+        if q:
+            stmt = stmt.where(PurchaseDemand.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(PurchaseDemand.status == status_filter)
+        if start:
+            stmt = stmt.where(PurchaseDemand.demand_date >= start)
+        if end:
+            stmt = stmt.where(PurchaseDemand.demand_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.demand_date,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "quotation":
+        stmt = stmt.outerjoin(Vendor, VendorQuotation.vendor_id == Vendor.id)
+        if q:
+            stmt = stmt.where(VendorQuotation.number.ilike(f"%{q}%"))
+        if start:
+            stmt = stmt.where(VendorQuotation.quote_date >= start)
+        if end:
+            stmt = stmt.where(VendorQuotation.quote_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = []
+        for r in rows:
+            # Sum quotation lines
+            line_sum = session.exec(
+                select(func.sum(VendorQuotationLine.amount)).where(
+                    VendorQuotationLine.tenant_id == user.tenant_id,
+                    VendorQuotationLine.quotation_id == r.id,
+                )
+            ).first() or 0
+            items.append({
+                "id": r.id,
+                "number": r.number,
+                "date": r.quote_date,
+                "party": session.get(Vendor, r.vendor_id).name if r.vendor_id else None,
+                "status": None,
+                "amount": float(line_sum) if line_sum else None,
+            })
+
+    elif doc_type == "comparative":
+        if q:
+            stmt = stmt.where(ComparativeStatement.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(ComparativeStatement.status == status_filter)
+        if start:
+            stmt = stmt.where(ComparativeStatement.cs_date >= start)
+        if end:
+            stmt = stmt.where(ComparativeStatement.cs_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.cs_date,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "po":
+        stmt = stmt.outerjoin(Vendor, PurchaseOrder.vendor_id == Vendor.id)
+        if q:
+            stmt = stmt.where(PurchaseOrder.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(PurchaseOrder.status == status_filter)
+        if start:
+            stmt = stmt.where(PurchaseOrder.order_date >= start)
+        if end:
+            stmt = stmt.where(PurchaseOrder.order_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.order_date,
+                "party": r.vendor_name or (session.get(Vendor, r.vendor_id).name if r.vendor_id else None),
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "gate_inward":
+        if q:
+            stmt = stmt.where(GateInward.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(GateInward.status == status_filter)
+        if start:
+            stmt = stmt.where(GateInward.gate_date >= start)
+        if end:
+            stmt = stmt.where(GateInward.gate_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.gate_date,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "gate_outward":
+        if q:
+            stmt = stmt.where(GateOutward.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(GateOutward.status == status_filter)
+        if start:
+            stmt = stmt.where(GateOutward.gate_date >= start)
+        if end:
+            stmt = stmt.where(GateOutward.gate_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.gate_date,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "store_issue":
+        if q:
+            stmt = stmt.where(StoreIssue.number.ilike(f"%{q}%"))
+        if start:
+            stmt = stmt.where(StoreIssue.issue_date >= start)
+        if end:
+            stmt = stmt.where(StoreIssue.issue_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.issue_date,
+                "party": None,
+                "status": None,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "stock_transfer":
+        if q:
+            stmt = stmt.where(StockTransfer.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(StockTransfer.status == status_filter)
+        if start:
+            stmt = stmt.where(StockTransfer.transfer_date >= start)
+        if end:
+            stmt = stmt.where(StockTransfer.transfer_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.transfer_date,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "pick_list":
+        if q:
+            stmt = stmt.where(PickList.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(PickList.status == status_filter)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.created_at.date() if r.created_at else None,
+                "party": None,
+                "status": r.status,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "production_order":
+        stmt = stmt.outerjoin(Customer, ProductionOrder.customer_id == Customer.id)
+        if q:
+            stmt = stmt.where(ProductionOrder.number.ilike(f"%{q}%"))
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.created_at.date() if r.created_at else None,
+                "party": session.get(Customer, r.customer_id).name if r.customer_id else None,
+                "status": r.state,
+                "amount": None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "bom":
+        if q:
+            stmt = stmt.where(BomHeader.output_product_id.in_(
+                select(Product.id).where(Product.name.ilike(f"%{q}%"), Product.tenant_id == user.tenant_id)
+            ))
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = []
+        for r in rows:
+            prod = session.get(Product, r.output_product_id) if r.output_product_id else None
+            items.append({
+                "id": r.id,
+                "number": f"v{r.version}",
+                "date": r.created_at.date() if r.created_at else None,
+                "party": prod.name if prod else None,
+                "status": "active" if r.is_active else "inactive",
+                "amount": float(r.output_qty) if r.output_qty else None,
+            })
+
+    elif doc_type == "grn":
+        stmt = stmt.outerjoin(Customer, GoodsReceiptNote.customer_id == Customer.id)
+        if q:
+            stmt = stmt.where(GoodsReceiptNote.number.ilike(f"%{q}%"))
+        if start:
+            stmt = stmt.where(GoodsReceiptNote.received_date >= start)
+        if end:
+            stmt = stmt.where(GoodsReceiptNote.received_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.received_date,
+                "party": session.get(Customer, r.customer_id).name if r.customer_id else None,
+                "status": None,
+                "amount": float(r.declared_value) if r.declared_value else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "payroll_run":
+        from models import PayrollLine
+        if q:
+            # Search in period or jv_number
+            stmt = stmt.where(
+                func.concat(PayrollRun.period_start, "–", PayrollRun.period_end).ilike(f"%{q}%")
+                | (PayrollRun.jv_number.ilike(f"%{q}%") if PayrollRun.jv_number else False)
+            )
+        if status_filter:
+            stmt = stmt.where(PayrollRun.status == status_filter)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = []
+        for r in rows:
+            # Sum net_pay
+            net_sum = session.exec(
+                select(func.sum(PayrollLine.net_pay)).where(
+                    PayrollLine.tenant_id == user.tenant_id,
+                    PayrollLine.payroll_run_id == r.id,
+                )
+            ).first() or 0
+            items.append({
+                "id": r.id,
+                "number": f"{r.period_start}–{r.period_end}",
+                "date": r.pay_date or r.period_start,
+                "party": None,
+                "status": r.status,
+                "amount": float(net_sum) if net_sum else None,
+            })
+
+    elif doc_type == "leave_request":
+        stmt = stmt.outerjoin(Employee, LeaveRequest.employee_id == Employee.id)
+        if q:
+            # Search employee name or id
+            stmt = stmt.where(
+                Employee.name.ilike(f"%{q}%") | (LeaveRequest.employee_id == int(q) if q.isdigit() else False)
+            )
+        if status_filter:
+            stmt = stmt.where(LeaveRequest.status == status_filter)
+        if start:
+            stmt = stmt.where(LeaveRequest.from_date >= start)
+        if end:
+            stmt = stmt.where(LeaveRequest.from_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": str(r.id),
+                "date": r.from_date,
+                "party": session.get(Employee, r.employee_id).name if r.employee_id else None,
+                "status": r.status,
+                "amount": float(r.days) if r.days else None,
+            }
+            for r in rows
+        ]
+
+    elif doc_type == "expense_claim":
+        stmt = stmt.outerjoin(Employee, ExpenseClaim.employee_id == Employee.id)
+        if q:
+            stmt = stmt.where(ExpenseClaim.number.ilike(f"%{q}%"))
+        if status_filter:
+            stmt = stmt.where(ExpenseClaim.status == status_filter)
+        if start:
+            stmt = stmt.where(ExpenseClaim.claim_date >= start)
+        if end:
+            stmt = stmt.where(ExpenseClaim.claim_date <= end)
+        stmt = stmt.limit(limit)
+        rows = session.exec(stmt).all()
+        items = [
+            {
+                "id": r.id,
+                "number": r.number,
+                "date": r.claim_date,
+                "party": session.get(Employee, r.employee_id).name if r.employee_id else None,
+                "status": r.status,
+                "amount": float(r.total) if r.total else None,
+            }
+            for r in rows
+        ]
+
+    else:
+        return {"error": "implementation missing for this doc_type"}
+
+    return {"doc_type": doc_type, "total": len(items), "items": items}
+
+
+# ── Report wrapper executors ───────────────────────────────────────────────────
+
+def _exec_get_wht_report(session, user, tool_input):
+    """WHT report (Withholding Tax) for a period."""
+    from routers.tax_reports import wht_report
+    start = tool_input.get("start", "")
+    end = tool_input.get("end", "")
+    return wht_report(session, user, start=start, end=end)
+
+
+def _exec_get_cit_worksheet(session, user, tool_input):
+    """CIT worksheet (Corporate Income Tax) for a period."""
+    from routers.tax_reports import cit_worksheet
+    from decimal import Decimal
+    start = tool_input.get("start", "")
+    end = tool_input.get("end", "")
+    fiscal_year = tool_input.get("fiscal_year")
+    tax_rate = Decimal(str(tool_input.get("tax_rate") or "29"))
+    return cit_worksheet(session, user, start=start, end=end, fiscal_year=fiscal_year, tax_rate=tax_rate)
+
+
+def _exec_get_dimensional_pl(session, user, tool_input):
+    """Dimensional P&L (optional dimension_id, can roll up a whole dimension)."""
+    from routers.reports import get_dimensional_pl
+    return get_dimensional_pl(
+        session, user,
+        dimension_id=tool_input.get("dimension_id"),
+        analytic_id=tool_input.get("analytic_id"),
+        start=tool_input.get("start"),
+        end=tool_input.get("end"),
+    )
+
+
+def _exec_get_tax_return(session, user, tool_input):
+    """Tax return by code for a period."""
+    from routers.tax_reports import tax_return_by_code
+    start = tool_input.get("start", "")
+    end = tool_input.get("end", "")
+    return tax_return_by_code(session, user, start=start, end=end)
+
+
+def _exec_get_contract_balances(session, user, tool_input):
+    """Deferred revenue contract balances."""
+    from routers.deferred_revenue import report_contract_balances
+    return report_contract_balances(session, user)
+
+
+def _exec_get_period_close_status(session, user, tool_input):
+    """Period-close status: locked periods + checklist + optional preview."""
+    from models import AccountingPeriod, CloseChecklistItem
+    from routers.period_close import list_periods, close_preview
+
+    denied_payload = _denied(session, user, "period_close")
+    if denied_payload:
+        return denied_payload
+
+    periods_data = list_periods(session, user)
+    out = []
+    for p in periods_data:
+        items = session.exec(
+            select(CloseChecklistItem).where(
+                CloseChecklistItem.tenant_id == user.tenant_id,
+                CloseChecklistItem.period_id == p["id"],
+            ).order_by(CloseChecklistItem.sort_order)
+        ).all()
+        row = {
+            "id": p["id"],
+            "name": p["name"],
+            "period_start": p["period_start"],
+            "period_end": p["period_end"],
+            "is_locked": p["is_locked"],
+            "checklist": [
+                {"task_key": i.task_key, "required": i.required, "is_done": i.is_done, "notes": i.notes}
+                for i in items
+            ],
+        }
+        out.append(row)
+
+    # Optional preview for one period
+    preview = None
+    period_id = tool_input.get("period_id")
+    if period_id:
+        preview = close_preview(session, user, int(period_id))
+        # Drop or cap by_account if large
+        if preview and "by_account" in preview and len(str(preview["by_account"])) > 5000:
+            preview["by_account"] = preview["by_account"][:20]  # first 20 accounts
+
+    return {"periods": out, "close_preview": preview}
+
+
+def _exec_list_reconciliations(session, user, tool_input):
+    """List bank reconciliations (gated by bank_imports permission)."""
+    from routers.bank_reconciliation import list_reconciliations
+
+    denied_payload = _denied(session, user, "bank_imports")
+    if denied_payload:
+        return denied_payload
+
+    return list_reconciliations(session, user)
+
+
+def _exec_get_recon_unmatched(session, user, tool_input):
+    """Get unmatched lines for one reconciliation."""
+    from routers.bank_reconciliation import get_reconciliation
+
+    denied_payload = _denied(session, user, "bank_imports")
+    if denied_payload:
+        return denied_payload
+
+    rec_id = _require_id(tool_input, "reconciliation_id", "list_reconciliations")
+    full = get_reconciliation(session, user, rec_id)
+    # Keep only unmatched lines
+    if "lines" in full:
+        full["lines"] = [ln for ln in full["lines"] if not ln.get("is_matched")]
+    return {"reconciliation_id": rec_id, "unmatched_count": len(full.get("lines", [])), "lines": full.get("lines", [])}
+
+
+def _exec_get_bank_feed_status(session, user, tool_input):
+    """Bank feed connection status (no tokens)."""
+    from routers.bank_imports import list_connections, connection_status_payload
+
+    denied_payload = _denied(session, user, "bank_imports")
+    if denied_payload:
+        return denied_payload
+
+    conns = list_connections(session, user)
+    return [connection_status_payload(c, include_secret=False) for c in conns]
+
+
+def _exec_get_deferred_remaining(session, user, tool_input):
+    """Deferred revenue remaining balance (SUM, not list_schedules)."""
+    from models import DeferredRevenueSchedule
+    from sqlalchemy import func
+
+    tid = user.tenant_id
+    stmt = (
+        select(
+            DeferredRevenueSchedule.status,
+            func.coalesce(func.sum(DeferredRevenueSchedule.total_amount), 0),
+            func.coalesce(func.sum(DeferredRevenueSchedule.recognised_amount), 0),
+        )
+        .where(DeferredRevenueSchedule.tenant_id == tid)
+        .group_by(DeferredRevenueSchedule.status)
+    )
+    rows = session.exec(stmt).all()
+    by_status = []
+    tot = rec = 0
+    for status, total, recognised in rows:
+        remaining = float(total) - float(recognised)
+        by_status.append({
+            "status": status,
+            "total": float(total),
+            "recognised": float(recognised),
+            "remaining": remaining,
+        })
+        tot += float(total)
+        rec += float(recognised)
+    return {"total": tot, "recognised": rec, "remaining": tot - rec, "by_status": by_status}
+
+
+def _exec_get_stock_by_warehouse(session, user, tool_input):
+    """Stock by warehouse (location)."""
+    from routers.reports import stock_by_warehouse
+    return stock_by_warehouse(session, user)
+
+
+def _exec_get_dialysis_schedule(session, user, tool_input):
+    """Dialysis schedule (healthcare)."""
+    from routers.healthcare_dialysis import get_schedule
+    date_str = tool_input.get("date")
+    return get_schedule(user, session, date=date_str)
+
+
+def _exec_get_tp_dashboard(session, user, tool_input):
+    """Textile processing dashboard KPIs."""
+    from routers.textile_processing import dashboard as tp_dashboard
+    return tp_dashboard(user, session)
+
+
+def _exec_calc_spinning_yield(session, user, tool_input):
+    """Spinning yield calculator preview (no GL post)."""
+    from routers.spinning_calculators import calc_yield
+    return calc_yield(user, session, tool_input)
+
+
+def _exec_calc_blend(session, user, tool_input):
+    """Spinning blend calculator preview."""
+    from routers.spinning_calculators import calc_blend
+    return calc_blend(user, session, tool_input)
+
+
+def _exec_calc_spindle(session, user, tool_input):
+    """Spinning spindle calculator preview."""
+    from routers.spinning_calculators import calc_spindle
+    return calc_spindle(user, session, tool_input)
+
+
+def _exec_preview_weaving(session, user, tool_input):
+    """Weaving contract preview (no assignment)."""
+    from routers.weaving_calculators import preview_contract
+    return preview_contract(user, session, tool_input)
+
+
+def _exec_preview_sizing(session, user, tool_input):
+    """Weaving sizing preview."""
+    from routers.weaving_calculators import preview_sizing
+    return preview_sizing(user, session, tool_input)
+
+
+def _exec_list_pending_approvals(session, user, tool_input):
+    """List pending approvals for the user (gated by approvals permission)."""
+    from routers.approvals import list_pending
+
+    denied_payload = _denied(session, user, "approvals")
+    if denied_payload:
+        return denied_payload
+
+    pending = list_pending(session, user)
+    # Cap at 25 to respect 15k char limit
+    return pending[:25]
 
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -3359,6 +4219,249 @@ _TOOLS: tuple[ToolDef, ...] = (
         label="Listing PLC events…",
         executor=_exec_list_plc_events,
         required_module="shop_floor",
+    ),
+    # ── PR 3: search_documents + report wrappers + approvals ─────────────────
+    ToolDef(
+        name="search_documents",
+        description=(
+            "Search documents across 23 types (invoice, bill, credit_note, debit_note, "
+            "customer_advance, vendor_advance, journal, promo_rule, purchase_demand, "
+            "quotation, comparative, po, gate_inward, gate_outward, store_issue, "
+            "stock_transfer, pick_list, production_order, bom, grn, payroll_run, "
+            "leave_request, expense_claim). Returns tenant-scoped, permission-gated "
+            "results with id/number/date/party/status/amount. Limit capped at 25."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "doc_type": {"type": "string", "description": "Document type (required)"},
+                "q": {"type": "string", "description": "Search text (optional)"},
+                "status": {"type": "string", "description": "Status filter (optional)"},
+                "start": {"type": "string", "description": "Period start YYYY-MM-DD (optional)"},
+                "end": {"type": "string", "description": "Period end YYYY-MM-DD (optional)"},
+                "limit": {"type": "integer", "description": "Max results (default 25, max 25)"},
+            },
+            "required": ["doc_type"],
+        },
+        label="Searching documents…",
+        executor=_exec_search_documents,
+    ),
+    ToolDef(
+        name="get_wht_report",
+        description="Get Withholding Tax (WHT) report for a period.",
+        input_schema=_DATE_RANGE_SCHEMA,
+        label="Checking WHT report…",
+        executor=_exec_get_wht_report,
+    ),
+    ToolDef(
+        name="get_cit_worksheet",
+        description=(
+            "Get Corporate Income Tax (CIT) worksheet for a period. Optional fiscal_year and tax_rate."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "Period start YYYY-MM-DD (optional)"},
+                "end": {"type": "string", "description": "Period end YYYY-MM-DD (optional)"},
+                "fiscal_year": {"type": "integer", "description": "Fiscal year (optional)"},
+                "tax_rate": {"type": "number", "description": "Tax rate % (default 29)"},
+            },
+            "required": [],
+        },
+        label="Checking CIT worksheet…",
+        executor=_exec_get_cit_worksheet,
+    ),
+    ToolDef(
+        name="get_dimensional_pl",
+        description=(
+            "Get dimensional P&L (optional dimension_id to roll up a whole dimension, "
+            "or analytic_id for a single analytic account)."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "dimension_id": {"type": "integer", "description": "Dimension id (optional)"},
+                "analytic_id": {"type": "integer", "description": "Analytic account id (optional)"},
+                "start": {"type": "string", "description": "Period start YYYY-MM-DD (optional)"},
+                "end": {"type": "string", "description": "Period end YYYY-MM-DD (optional)"},
+            },
+            "required": [],
+        },
+        label="Checking dimensional P&L…",
+        executor=_exec_get_dimensional_pl,
+    ),
+    ToolDef(
+        name="get_tax_return",
+        description="Get tax return by code for a period.",
+        input_schema=_DATE_RANGE_SCHEMA,
+        label="Checking tax return…",
+        executor=_exec_get_tax_return,
+    ),
+    ToolDef(
+        name="get_contract_balances",
+        description="Get deferred revenue contract balances (IFRS 15).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking contract balances…",
+        executor=_exec_get_contract_balances,
+    ),
+    ToolDef(
+        name="get_period_close_status",
+        description=(
+            "Get period-close status: locked periods, checklist items, and optional "
+            "close preview for one period_id."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "period_id": {"type": "integer", "description": "Period id for preview (optional)"},
+            },
+            "required": [],
+        },
+        label="Checking period-close status…",
+        executor=_exec_get_period_close_status,
+    ),
+    ToolDef(
+        name="list_reconciliations",
+        description="List bank reconciliations (gated by bank_imports permission).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Listing reconciliations…",
+        executor=_exec_list_reconciliations,
+    ),
+    ToolDef(
+        name="get_recon_unmatched",
+        description="Get unmatched lines for one bank reconciliation_id.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "reconciliation_id": {"type": "integer", "description": "Reconciliation id (required)"},
+            },
+            "required": ["reconciliation_id"],
+        },
+        label="Checking unmatched lines…",
+        executor=_exec_get_recon_unmatched,
+    ),
+    ToolDef(
+        name="get_bank_feed_status",
+        description="Get bank feed connection status (no tokens).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking bank feeds…",
+        executor=_exec_get_bank_feed_status,
+    ),
+    ToolDef(
+        name="get_deferred_remaining",
+        description="Get deferred revenue remaining balance (total, recognised, remaining by status).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking deferred remaining…",
+        executor=_exec_get_deferred_remaining,
+    ),
+    ToolDef(
+        name="get_stock_by_warehouse",
+        description="Get stock by warehouse (location).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking stock by warehouse…",
+        executor=_exec_get_stock_by_warehouse,
+        required_module="inventory",
+    ),
+    ToolDef(
+        name="get_dialysis_schedule",
+        description="Get dialysis schedule for a date (default today).",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "Date YYYY-MM-DD (optional, default today)"},
+            },
+            "required": [],
+        },
+        label="Checking dialysis schedule…",
+        executor=_exec_get_dialysis_schedule,
+        required_module="healthcare",
+    ),
+    ToolDef(
+        name="get_tp_dashboard",
+        description="Get textile processing dashboard KPIs.",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking textile processing KPIs…",
+        executor=_exec_get_tp_dashboard,
+        required_module="textile_processing",
+    ),
+    ToolDef(
+        name="calc_spinning_yield",
+        description="Spinning yield calculator preview (no GL post).",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "input_weight": {"type": "number"},
+                "output_count": {"type": "number"},
+            },
+            "required": [],
+        },
+        label="Calculating spinning yield…",
+        executor=_exec_calc_spinning_yield,
+        required_module="spinning",
+    ),
+    ToolDef(
+        name="calc_blend",
+        description="Spinning blend calculator preview.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "fibers": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": [],
+        },
+        label="Calculating blend…",
+        executor=_exec_calc_blend,
+        required_module="spinning",
+    ),
+    ToolDef(
+        name="calc_spindle",
+        description="Spinning spindle calculator preview.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "count": {"type": "number"},
+                "spindles": {"type": "integer"},
+            },
+            "required": [],
+        },
+        label="Calculating spindle requirements…",
+        executor=_exec_calc_spindle,
+        required_module="spinning",
+    ),
+    ToolDef(
+        name="preview_weaving",
+        description="Weaving contract preview (no assignment).",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "contract_data": {"type": "object"},
+            },
+            "required": [],
+        },
+        label="Previewing weaving contract…",
+        executor=_exec_preview_weaving,
+        required_module="weaving",
+    ),
+    ToolDef(
+        name="preview_sizing",
+        description="Weaving sizing preview.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "sizing_data": {"type": "object"},
+            },
+            "required": [],
+        },
+        label="Previewing sizing…",
+        executor=_exec_preview_sizing,
+        required_module="weaving",
+    ),
+    ToolDef(
+        name="list_pending_approvals",
+        description="List pending approvals for the current user (gated by approvals permission).",
+        input_schema=_EMPTY_SCHEMA,
+        label="Checking pending approvals…",
+        executor=_exec_list_pending_approvals,
     ),
 )
 
