@@ -74,6 +74,10 @@ def test_base_tools_smoke(client: TestClient):
             "get_commission_ledger": {},
             "list_commission_plans": {},
             "list_fixed_assets": {},
+            # PR1 help tools
+            "search_product_help": {"query": "invoice"},
+            "list_product_help": {},
+            "get_books_context": {},
         }
         for name, tool_input in cases.items():
             payload, is_error = _run(session, user, name, tool_input)
@@ -114,6 +118,82 @@ def test_statement_without_id_returns_recoverable_error(client: TestClient):
         payload, is_error = _run(session, user, "get_customer_statement", {})
         assert is_error is True
         assert "find_customer" in payload["error"]
+    finally:
+        session.close()
+
+
+def test_get_books_context_returns_tenant_settings(client: TestClient):
+    """get_books_context returns company name, currency, fiscal year start,
+    business model, and installed modules for the current tenant only."""
+    auth = _signup(client, "bt5@t.com", "Test Company")
+    # Set some settings
+    r = client.patch("/api/settings", headers=auth, json={
+        "company_name": "My Test Co",
+        "currency": "GBP",
+        "fiscal_year_start": "april",
+    })
+    assert r.status_code == 200, r.text
+
+    session, user = _user_for(client, "bt5@t.com")
+    try:
+        payload, is_error = _run(session, user, "get_books_context", {})
+        assert is_error is False
+        assert payload["company_name"] == "My Test Co"
+        assert payload["currency"] == "GBP"
+        assert payload["fiscal_year_start"] == "april"
+        assert payload["business_model"] == "simple"
+        assert "base" in payload["installed_modules"]
+        # Should not contain secrets
+        assert "api_key" not in str(payload).lower()
+    finally:
+        session.close()
+
+
+def test_get_books_context_falls_back_to_tenant_currency(client: TestClient):
+    """get_books_context falls back to Tenant.base_currency when Settings currency is not set."""
+    from models import Tenant
+    auth = _signup(client, "bt6@t.com")
+    session, user = _user_for(client, "bt6@t.com")
+    try:
+        # Don't set currency in Settings, so it should fall back to Tenant.base_currency
+        tenant = session.get(Tenant, user.tenant_id)
+        expected_currency = tenant.base_currency if tenant else "USD"
+        
+        payload, is_error = _run(session, user, "get_books_context", {})
+        assert is_error is False
+        assert payload["currency"] == expected_currency
+    finally:
+        session.close()
+
+
+def test_get_books_context_returns_null_when_fiscal_year_unset(client: TestClient):
+    """get_books_context returns null for fiscal_year_start when not configured,
+    rather than inventing a default."""
+    auth = _signup(client, "bt7@t.com")
+    session, user = _user_for(client, "bt7@t.com")
+    try:
+        payload, is_error = _run(session, user, "get_books_context", {})
+        assert is_error is False
+        # fiscal_year_start should be None/null when not set
+        assert payload.get("fiscal_year_start") is None or payload["fiscal_year_start"] == ""
+    finally:
+        session.close()
+
+
+def test_get_books_context_is_tenant_scoped(client: TestClient):
+    """get_books_context returns only the current tenant's data, never another tenant's."""
+    auth_a = _signup(client, "bt8a@t.com", "Company A")
+    auth_b = _signup(client, "bt8b@t.com", "Company B")
+    
+    client.patch("/api/settings", headers=auth_a, json={"company_name": "Secret Co A"})
+    client.patch("/api/settings", headers=auth_b, json={"company_name": "Public Co B"})
+
+    session, user_b = _user_for(client, "bt8b@t.com")
+    try:
+        payload, is_error = _run(session, user_b, "get_books_context", {})
+        assert is_error is False
+        assert payload["company_name"] == "Public Co B"
+        assert "Secret Co A" not in str(payload)
     finally:
         session.close()
 

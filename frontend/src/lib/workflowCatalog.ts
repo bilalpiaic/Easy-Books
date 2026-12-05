@@ -777,6 +777,7 @@ const SCREEN_COPY: Record<string, { explanation: string; tags: string[]; gl?: st
   "/processing/reports/rejection": { tags: ["processing", "reports"], explanation: "Rejection register." },
   "/processing/reports/stock-ledger": { tags: ["processing", "reports"], explanation: "Customer grey stock ledger." },
   "/processing/reports/ppc": { tags: ["processing", "reports"], explanation: "PPC stage reports." },
+  "/shop-floor": { tags: ["manufacturing", "operations"], explanation: "Shop-floor PLC devices, event summary, and whether recent mill readings were applied. Read-only in the assistant; ingest/apply stay on the screen." },
 }
 
 function uniqueNav(): NavItem[] {

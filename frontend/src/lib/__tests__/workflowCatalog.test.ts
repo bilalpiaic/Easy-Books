@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { NAV, TOP_NAV } from "../nav"
 import {
@@ -157,5 +157,19 @@ describe("workflow catalog", () => {
       resolve(__dirname, "../../../../docs/marketing/catalog-index.json"),
       JSON.stringify({ generated: new Date().toISOString().slice(0, 10), entries: slim }) + "\n",
     )
+  })
+
+  it("committed product_help.json matches CATALOG", () => {
+    const json = JSON.parse(
+      readFileSync(resolve(__dirname, "../../../../backend/services/data/product_help.json"), "utf8"),
+    )
+    const fromCat = CATALOG.map(e => e.id).sort()
+    const fromJson = json.topics.map((t: { id: string }) => t.id).sort()
+    expect(fromJson).toEqual(fromCat)
+    const jsonHrefs = new Set(json.topics.map((t: { href: string }) => t.href.split("?")[0]))
+    for (const item of NAV) {
+      const base = item.href.split("?")[0]
+      expect([...jsonHrefs].some(h => h === base)).toBe(true)
+    }
   })
 })
