@@ -49,12 +49,14 @@ AGENTS: dict[str, AgentDef] = {
             "You specialize in Accounts Receivable. Use get_ar_aging and get_top_customers to "
             "answer questions about who owes the business money, overdue invoices, and customer "
             "balances. For a specific customer's account, resolve their id with find_customer, "
-            "then use get_customer_statement or get_customer_ledger. Use get_dashboard_summary "
+            "then use get_customer_statement or get_customer_ledger. Use search_documents to "
+            "list invoices, credit notes, or customer advances. Use get_dashboard_summary "
             "only if you need a quick cross-check of the overall AR total."
         ),
         tools=(
             "get_ar_aging", "get_top_customers", "get_dashboard_summary",
             "find_customer", "get_customer_statement", "get_customer_ledger",
+            "search_documents",
         ),
     ),
     "payables": AgentDef(
@@ -68,12 +70,13 @@ AGENTS: dict[str, AgentDef] = {
             "You specialize in Accounts Payable. Use get_ap_aging to answer questions about what "
             "the business owes vendors and which bills are overdue. For a specific vendor's "
             "account, resolve their id with find_vendor, then use get_vendor_statement or "
-            "get_vendor_ledger. Use get_dashboard_summary only if you need a quick cross-check "
-            "of the overall AP total."
+            "get_vendor_ledger. Use search_documents to list bills, debit notes, or vendor advances. "
+            "Use get_dashboard_summary only if you need a quick cross-check of the overall AP total."
         ),
         tools=(
             "get_ap_aging", "get_dashboard_summary",
             "find_vendor", "get_vendor_statement", "get_vendor_ledger",
+            "search_documents",
         ),
     ),
     "financial_reports": AgentDef(
@@ -82,7 +85,8 @@ AGENTS: dict[str, AgentDef] = {
         trigger_hint=(
             "Overall financial statements and position: profit & loss / income statement, "
             "balance sheet, trial balance, cash flow, tax summary, budget vs actual, net worth, "
-            "revenue, expenses, profit, account balances, analytic/cost-center P&L, journal report."
+            "revenue, expenses, profit, account balances, analytic/cost-center P&L, journal report, "
+            "WHT, CIT, dimensional P&L, tax return, deferred revenue, period close."
         ),
         system_prompt_fragment=(
             "You specialize in financial statements and performance. Use get_income_statement, "
@@ -90,7 +94,10 @@ AGENTS: dict[str, AgentDef] = {
             "get_tax_summary for tax collected/paid; get_budget_vs_actual for budget variance; "
             "get_net_worth_trend for the assets/liabilities/net-worth trajectory; "
             "get_account_ledger / get_day_book / get_journal_report for GL detail; "
-            "find_analytic_account + get_analytic_pl for cost-center P&L."
+            "find_analytic_account + get_analytic_pl for cost-center P&L; get_dimensional_pl for "
+            "dimensional P&L; get_wht_report / get_cit_worksheet / get_tax_return for tax reports; "
+            "get_contract_balances / get_deferred_remaining for deferred revenue; "
+            "get_period_close_status for period-close checklist; search_documents for journals."
         ),
         tools=(
             "get_income_statement", "get_balance_sheet", "get_trial_balance", "get_cash_flow",
@@ -98,6 +105,9 @@ AGENTS: dict[str, AgentDef] = {
             "get_dashboard_summary", "list_report_sources", "run_custom_report",
             "get_account_ledger", "get_day_book", "get_journal_report",
             "get_analytic_pl", "find_analytic_account", "find_account",
+            "get_wht_report", "get_cit_worksheet", "get_dimensional_pl", "get_tax_return",
+            "get_contract_balances", "get_deferred_remaining", "get_period_close_status",
+            "search_documents",
         ),
     ),
     "sales": AgentDef(
@@ -105,18 +115,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Sales & Customers Agent",
         trigger_hint=(
             "Sales analysis and customer performance: revenue per customer, best/top customers, "
-            "sales trends, how much a customer bought — NOT who owes money (that is receivables)."
+            "sales trends, how much a customer bought, promo rules — NOT who owes money (that is receivables)."
         ),
         system_prompt_fragment=(
             "You specialize in sales and customer analysis. Use get_customer_performance for "
             "per-customer invoiced/received/outstanding figures, get_top_customers for rankings "
             "and revenue trend, and find_customer to resolve a customer name to an id when "
-            "drilling into one customer (get_customer_statement / get_customer_ledger)."
+            "drilling into one customer (get_customer_statement / get_customer_ledger). "
+            "Use search_documents to list promo_rule documents."
         ),
         tools=(
             "get_customer_performance", "get_top_customers", "find_customer",
             "get_customer_statement", "get_customer_ledger", "get_dashboard_summary",
-            "create_draft_invoice",
+            "create_draft_invoice", "search_documents",
         ),
     ),
     "banking": AgentDef(
@@ -124,17 +135,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Banking & Cash Agent",
         trigger_hint=(
             "Cash and bank: day book, cash book / bank book / account ledger for cash or bank "
-            "accounts, cash/bank sub-ledger, linked bank account balances."
+            "accounts, cash/bank sub-ledger, linked bank account balances, reconciliations, bank feeds."
         ),
         system_prompt_fragment=(
             "You specialize in cash and banking. Use get_day_book for one day's voucher activity, "
             "list_bank_accounts for linked bank balances, get_cash_bank_subledger for the cash/"
             "bank control reconciliation, and find_account + get_account_ledger for a specific "
-            "cash or bank GL account's movements."
+            "cash or bank GL account's movements. Use list_reconciliations / get_recon_unmatched for "
+            "bank reconciliation status, and get_bank_feed_status for bank feed connections."
         ),
         tools=(
             "get_day_book", "get_account_ledger", "get_cash_bank_subledger",
             "list_bank_accounts", "find_account", "get_dashboard_summary",
+            "list_reconciliations", "get_recon_unmatched", "get_bank_feed_status",
         ),
     ),
     "deferred_rev": AgentDef(
@@ -218,17 +231,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Inventory Agent",
         trigger_hint=(
             "Stock and products: on-hand quantities, stock valuation, product movement/ledger, "
-            "inventory turnover, low stock, product performance."
+            "inventory turnover, low stock, product performance, stock transfers, pick lists."
         ),
         system_prompt_fragment=(
             "You specialize in inventory and products. Use get_product_valuation for the "
             "closing-stock valuation tree, get_inventory_performance / get_product_performance "
             "for movement and turnover, and find_product + get_product_ledger to trace one "
-            "product's movements."
+            "product's movements. Use get_stock_by_warehouse for stock by location. "
+            "Use search_documents to list stock_transfer or pick_list documents."
         ),
         tools=(
             "get_product_valuation", "get_inventory_performance", "get_product_performance",
             "find_product", "get_product_ledger", "get_dashboard_summary",
+            "get_stock_by_warehouse", "search_documents",
         ),
         required_module="inventory",
     ),
@@ -236,15 +251,16 @@ AGENTS: dict[str, AgentDef] = {
         key="payroll",
         label="Payroll & HR Agent",
         trigger_hint=(
-            "Employees, payroll, salaries, and attendance: headcount, payroll runs, salary "
-            "totals, who was present/absent."
+            "Employees, payroll, salaries, attendance, leave requests, expense claims: headcount, "
+            "payroll runs, salary totals, who was present/absent."
         ),
         system_prompt_fragment=(
             "You specialize in HR and payroll. Use get_hrm_summary for headcount and payroll "
             "KPIs, get_attendance_summary for a month's per-employee attendance, and "
-            "find_employee to resolve an employee name to their record."
+            "find_employee to resolve an employee name to their record. Use search_documents to "
+            "list payroll_run, leave_request, or expense_claim documents."
         ),
-        tools=("get_hrm_summary", "get_attendance_summary", "find_employee"),
+        tools=("get_hrm_summary", "get_attendance_summary", "find_employee", "search_documents"),
         required_module="hrm",
     ),
     "healthcare": AgentDef(
@@ -252,18 +268,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Healthcare Agent",
         trigger_hint=(
             "Hospital operations: patients, OPD visits, admissions/IPD, beds, lab orders, "
-            "doctor collections, hospital revenue."
+            "doctor collections, hospital revenue, dialysis schedule."
         ),
         system_prompt_fragment=(
             "You specialize in hospital operations. Use get_healthcare_dashboard for today's "
             "KPIs, get_opd_summary / get_doctor_collections / get_lab_summary / get_ipd_census "
             "for period reports, get_hc_revenue_by_type for the revenue split, and "
-            "find_patient + get_patient_statement for one patient's account."
+            "find_patient + get_patient_statement for one patient's account. Use get_dialysis_schedule "
+            "for the dialysis schedule."
         ),
         tools=(
             "get_healthcare_dashboard", "get_opd_summary", "get_doctor_collections",
             "get_lab_summary", "get_ipd_census", "get_hc_revenue_by_type",
-            "find_patient", "get_patient_statement",
+            "find_patient", "get_patient_statement", "get_dialysis_schedule",
         ),
         required_module="healthcare",
     ),
@@ -295,19 +312,21 @@ AGENTS: dict[str, AgentDef] = {
         key="purchasing",
         label="Purchasing Agent",
         trigger_hint=(
-            "Purchasing chain: gate inward receipts, goods received vs ordered vs billed "
-            "(3-way match), vendor delivery performance — NOT store issues or gate outward "
-            "(those are store_ops)."
+            "Purchasing chain: demands, quotations, comparatives, POs, gate inward receipts, "
+            "goods received vs ordered vs billed (3-way match), vendor delivery performance — "
+            "NOT store issues or gate outward (those are store_ops)."
         ),
         system_prompt_fragment=(
             "You specialize in the purchase chain. Use get_gate_register for gate inward "
             "receipts, get_three_way_match for PO vs received vs billed variances, and "
             "get_purchase_vendor_performance (with find_vendor) for vendor delivery metrics. "
-            "Store issues, gate outward, and dispatch reconciliation belong to the Store Agent."
+            "Use search_documents to list purchase_demand, quotation, comparative, po, gate_inward, "
+            "or grn documents. Store issues, gate outward, and dispatch reconciliation belong to "
+            "the Store Agent."
         ),
         tools=(
             "get_gate_register", "get_three_way_match", "get_purchase_vendor_performance",
-            "find_vendor",
+            "find_vendor", "search_documents",
         ),
         required_module="purchase_store",
     ),
@@ -322,11 +341,12 @@ AGENTS: dict[str, AgentDef] = {
         system_prompt_fragment=(
             "You specialize in store operations. Use get_gate_outward_register for dispatch "
             "exits, get_dispatch_reconciliation for un-exited dispatches, get_issue_register "
-            "for departmental consumption, and get_stock_tie_out for stock reconciliation."
+            "for departmental consumption, and get_stock_tie_out for stock reconciliation. "
+            "Use search_documents to list gate_outward or store_issue documents."
         ),
         tools=(
             "get_gate_outward_register", "get_dispatch_reconciliation",
-            "get_issue_register", "get_stock_tie_out",
+            "get_issue_register", "get_stock_tie_out", "search_documents",
         ),
         required_module="purchase_store",
     ),
@@ -335,17 +355,18 @@ AGENTS: dict[str, AgentDef] = {
         label="Manufacturing Agent",
         trigger_hint=(
             "Production: production orders, work in progress (WIP), production output and "
-            "billing, customer custody stock."
+            "billing, customer custody stock, BOMs, GRNs."
         ),
         system_prompt_fragment=(
             "You specialize in manufacturing. Use get_manufacturing_dashboard for pipeline "
             "KPIs, get_wip_aging for open orders by age, get_production_summary for period "
             "output and billed revenue, get_customer_custody for goods held for customers, "
-            "and get_scrap_by_reason for scrap analysis."
+            "and get_scrap_by_reason for scrap analysis. Use search_documents to list "
+            "production_order, bom, or grn documents."
         ),
         tools=(
             "get_manufacturing_dashboard", "get_wip_aging", "get_production_summary",
-            "get_customer_custody", "get_scrap_by_reason",
+            "get_customer_custody", "get_scrap_by_reason", "search_documents",
         ),
         required_module="production",
     ),
@@ -354,17 +375,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Weaving Ops Agent",
         trigger_hint=(
             "Weaving unit: yarn inward/sizing/production/dispatch, contract control, daily "
-            "ops, customer weaving KPIs, efficiency (Kg/Lbs/Bags)."
+            "ops, customer weaving KPIs, efficiency (Kg/Lbs/Bags), calculators."
         ),
         system_prompt_fragment=(
             "You specialize in weaving unit control. Use get_weaving_dashboard for headline "
             "KPIs, get_weaving_daily for period activity and efficiency breakdowns, "
             "get_weaving_customer_kpi for per-customer rollups, and find_wv_contract + "
-            "get_contract_control for one contract's yarn/meter progress."
+            "get_contract_control for one contract's yarn/meter progress. Use preview_weaving / "
+            "preview_sizing for weaving and sizing calculator previews."
         ),
         tools=(
             "get_weaving_dashboard", "get_weaving_daily", "get_contract_control",
             "get_weaving_customer_kpi", "find_wv_contract",
+            "preview_weaving", "preview_sizing",
         ),
         required_module="weaving",
     ),
@@ -373,17 +396,19 @@ AGENTS: dict[str, AgentDef] = {
         label="Spinning Ops Agent",
         trigger_hint=(
             "Yarn spinning mill: bale receipt, spin lots, stage entries, cone output, "
-            "waste analysis, cost per kg, yarn dispatch, WIP/yield KPIs (Kg/Lbs/Bags)."
+            "waste analysis, cost per kg, yarn dispatch, WIP/yield KPIs (Kg/Lbs/Bags), calculators."
         ),
         system_prompt_fragment=(
             "You specialize in yarn spinning mill operations. Use get_spinning_dashboard for "
             "headline KPIs, get_spinning_daily for the daily register, get_lot_control for one "
             "lot's progress, get_spinning_waste / get_spinning_cost_per_kg / get_spinning_dispatch "
-            "for waste, costing, and dispatch."
+            "for waste, costing, and dispatch. Use calc_spinning_yield / calc_blend / calc_spindle "
+            "for yield and blend calculator previews."
         ),
         tools=(
             "get_spinning_dashboard", "get_spinning_daily", "get_lot_control",
             "get_spinning_waste", "get_spinning_cost_per_kg", "get_spinning_dispatch",
+            "calc_spinning_yield", "calc_blend", "calc_spindle",
         ),
         required_module="spinning",
     ),
@@ -392,17 +417,18 @@ AGENTS: dict[str, AgentDef] = {
         label="Textile Processing Agent",
         trigger_hint=(
             "Textile processing / ballor / jobber unit: grey lots, mending, kachi/pakki parchi, "
-            "PPC stages, rejection register, customer stock ledger, fresh dispatch, settlements."
+            "PPC stages, rejection register, customer stock ledger, fresh dispatch, settlements, KPIs."
         ),
         system_prompt_fragment=(
             "You specialize in textile processing (customer-owned grey fabric). Use "
             "get_tp_lot_register for lots, find_tp_lot before lot-scoped questions, "
-            "get_tp_rejection_register / get_tp_stock_ledger / get_tp_ppc_stage for reports. "
-            "Customer goods are custody (1210/2150), not inventory valuation."
+            "get_tp_rejection_register / get_tp_stock_ledger / get_tp_ppc_stage for reports, "
+            "and get_tp_dashboard for textile processing KPIs. Customer goods are custody "
+            "(1210/2150), not inventory valuation."
         ),
         tools=(
             "get_tp_lot_register", "get_tp_rejection_register", "get_tp_stock_ledger",
-            "get_tp_ppc_stage", "find_tp_lot",
+            "get_tp_ppc_stage", "find_tp_lot", "get_tp_dashboard",
         ),
         required_module="textile_processing",
     ),
@@ -570,12 +596,14 @@ AGENTS: dict[str, AgentDef] = {
         label="Assistant",
         trigger_hint=(
             "Anything that doesn't clearly match one specific domain above — general questions, "
-            "small talk, operations overview, or ambiguous/multi-topic requests."
+            "small talk, operations overview, pending approvals, or ambiguous/multi-topic requests."
         ),
         system_prompt_fragment=(
             "For questions no dedicated report tool answers, you can query raw records with "
             "run_custom_report — call list_report_sources first to see valid sources and fields. "
-            "Use get_operations_summary for a cross-module ops KPI bag when the question is broad."
+            "Use get_operations_summary for a cross-module ops KPI bag when the question is broad. "
+            "Use list_pending_approvals for pending approval requests. Use search_documents to "
+            "search any of the 23 document types when no specialized agent fits."
         ),
         tools=(
             "get_dashboard_summary", "get_income_statement", "get_ar_aging", "get_ap_aging",
@@ -583,6 +611,7 @@ AGENTS: dict[str, AgentDef] = {
             "list_report_sources", "run_custom_report",
             "list_agent_suggestions", "get_operations_summary",
             "search_product_help", "get_books_context",
+            "list_pending_approvals", "search_documents",
         ),
     ),
     "data_entry": AgentDef(
