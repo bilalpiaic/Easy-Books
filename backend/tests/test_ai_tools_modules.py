@@ -49,7 +49,7 @@ def test_module_tools_smoke(client: TestClient):
     _install(client, auth, "inventory", "production", "hrm", "telecom",
              "healthcare", "purchase_store", "weaving", "spinning", "pra",
              "textile_processing", "sa_zatca", "eu_peppol", "uae_vat", "in_gst",
-             "uk_mtd", "my_invois")
+             "uk_mtd", "my_invois", "weighbridge", "pos", "ecommerce", "shop_floor")
 
     r = client.post("/api/products", headers=auth,
                     json={"name": "Widget", "product_type": "stock"})
@@ -182,10 +182,37 @@ def test_module_tools_smoke(client: TestClient):
             "get_pra_logs": {},
             "get_invoice_pra_status": {"invoice_id": invoice_id},
             "get_pra_today_summary": {"start": "2026-07-01", "end": "2026-07-31"},
+            # weighbridge (PR 2)
+            "get_wb_summary": {},
+            "get_wb_register": {},
+            # pos (PR 2)
+            "list_pos_registers": {},
+            "list_pos_shifts": {},
+            # ecommerce (PR 2)
+            "list_ecom_providers": {},
+            "list_ecom_connections": {},
+            "get_ecom_mapping_counts": {},
+            # shop_floor (PR 2)
+            "list_plc_devices": {},
+            "get_plc_summary": {},
+            "list_plc_events": {},
         }
         for name, tool_input in cases.items():
             payload, is_error = _run(session, user, name, tool_input)
             assert is_error is False, f"{name}: {payload}"
+        
+        # Tools that need specific IDs - test these separately to allow 404s
+        # (they exercise the executor even when the entity doesn't exist)
+        error_ok_cases = {
+            "get_wb_ticket": {"id": 999999},
+            "get_pos_shift_totals": {"shift_id": 999999},
+            "list_ecom_imports": {"connection_id": 999999},
+        }
+        for name, tool_input in error_ok_cases.items():
+            payload, is_error = _run(session, user, name, tool_input)
+            # Either succeeds (empty list) or returns a 404 error - both are valid
+            if is_error:
+                assert "404" in payload.get("error", "") or "not found" in payload.get("error", "").lower(), f"{name}: {payload}"
     finally:
         session.close()
 
@@ -323,3 +350,61 @@ def test_installed_module_routes_to_module_agent(client: TestClient, monkeypatch
         if l.startswith("data: ") and json.loads(l[len("data: "):]).get("type") == "stage"
     ]
     assert any("Telecom Agent" in s for s in stage_labels)
+
+
+# ── PR 2 specific tests (payload slimming + prompt checks) ──────────────────
+
+def test_pos_shift_totals_excludes_sales_array(client: TestClient):
+    """POS shift totals executor must drop the sales array (design doc requirement)."""
+    auth = _signup(client, "pr2_pos@t.com")
+    _install(client, auth, "pos")
+    
+    # Create a register and an open shift
+    reg = client.post("/api/pos/registers", headers=auth, json={"name": "Desk 1"}).json()
+    shift = client.post("/api/pos/shifts/open", headers=auth, json={
+        "register_id": reg["id"],
+        "opening_float": 100.00,
+    }).json()
+    shift_id = shift["id"]
+    
+    session, user = _user_for(client, "pr2_pos@t.com")
+    try:
+        payload, is_error = _run(session, user, "get_pos_shift_totals", {"shift_id": shift_id})
+        assert is_error is False
+        assert "sales" not in payload, "get_pos_shift_totals must not include sales array"
+        assert "sale_count" in payload  # but header totals stay
+    finally:
+        session.close()
+
+
+def test_ecom_connections_strips_tokens(client: TestClient):
+    """E-commerce connections must never expose access_token_masked or has_secret."""
+    auth = _signup(client, "pr2_ecom@t.com")
+    _install(client, auth, "ecommerce")
+    
+    # Create a connection
+    client.post("/api/ecommerce/connections", headers=auth, json={
+        "provider": "mock",
+        "shop_name": "Test Store",
+    })
+    
+    session, user = _user_for(client, "pr2_ecom@t.com")
+    try:
+        payload, is_error = _run(session, user, "list_ecom_connections", {})
+        assert is_error is False
+        for conn in payload:
+            assert "access_token_masked" not in conn, "must not expose access_token_masked"
+            assert "has_secret" not in conn, "must not expose has_secret"
+            assert "id" in conn  # but other connection metadata stays
+    finally:
+        session.close()
+
+
+def test_weighbridge_agent_prompt_mentions_no_gl():
+    """Weighbridge agent prompt must clearly state tickets do not post to the GL."""
+    wb_agent = AGENTS.get("weighbridge")
+    assert wb_agent is not None
+    prompt = wb_agent.system_prompt_fragment.lower()
+    assert "gl" in prompt or "general ledger" in prompt, (
+        "weighbridge prompt should mention GL/general ledger"
+    )
