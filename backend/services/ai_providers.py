@@ -91,15 +91,56 @@ def _setting(session: Session, tenant_id: int, key: str) -> Optional[str]:
     return reveal_setting(row.value) if row and row.value else None
 
 
+def normalize_api_key(value: Optional[str]) -> Optional[str]:
+    """Strip paste noise from a cloud API key.
+
+    Whitespace, a leading ``Bearer``, and a matching pair of quotes are
+    removed (repeatedly, so ``Bearer 'xai-…'`` and ``'Bearer xai-…'`` both
+    collapse). Empty after that is ``None``, so a blank paste does not
+    count as a configured provider.
+    """
+    if value is None:
+        return None
+    text = value.strip()
+    changed = True
+    while text and changed:
+        changed = False
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+            text = text[1:-1].strip()
+            changed = True
+            continue
+        if text.lower().startswith("bearer "):
+            text = text[7:].strip()
+            changed = True
+    return text or None
+
+
+def key_origin(session: Session, tenant_id: int, provider: str) -> str:
+    """Where ``resolve_api_key`` would read from: ``settings``, ``env``, or ``none``.
+
+    Never returns the secret itself. A company key that normalizes to empty
+    does not count, so the env fallback is reported instead.
+    """
+    cfg = PROVIDERS.get(provider)
+    if not cfg or not cfg["settings_key"]:
+        return "none"
+    if normalize_api_key(_setting(session, tenant_id, cfg["settings_key"])):
+        return "settings"
+    env_name = cfg.get("env_fallback")
+    if env_name and normalize_api_key(os.environ.get(env_name)):
+        return "env"
+    return "none"
+
+
 def resolve_api_key(session: Session, tenant_id: int, provider: str) -> Optional[str]:
     cfg = PROVIDERS.get(provider)
     if not cfg or not cfg["settings_key"]:
         return None
-    tenant_key = _setting(session, tenant_id, cfg["settings_key"])
+    tenant_key = normalize_api_key(_setting(session, tenant_id, cfg["settings_key"]))
     if tenant_key:
         return tenant_key
     if cfg["env_fallback"]:
-        return os.environ.get(cfg["env_fallback"]) or None
+        return normalize_api_key(os.environ.get(cfg["env_fallback"]))
     return None
 
 

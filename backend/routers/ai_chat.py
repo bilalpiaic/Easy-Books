@@ -54,6 +54,7 @@ from services.ai_providers import (
     DEFAULT_MODEL,
     PROVIDERS,
     configured_providers,
+    key_origin,
     mask_key,
     resolve_api_key,
     resolve_cheap_tier,
@@ -248,6 +249,39 @@ def _check_rate_limit(session, user) -> None:
 
 def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
+
+
+_XAI_KEY_SETTINGS = (
+    "xAI rejected the API key saved for this company. In the key icon, replace it "
+    "with an inference key from console.x.ai (API Keys, not a Management key or a Cursor login)."
+)
+_XAI_KEY_ENV = (
+    "xAI rejected the XAI_API_KEY environment variable this app inherited. "
+    "Save a company key in the chat key panel, or correct that variable and restart."
+)
+
+
+def _is_xai_auth_failure(exc: BaseException) -> bool:
+    """xAI reports a bad inference key as HTTP 400 ``Incorrect API key``,
+    which LiteLLM surfaces as BadRequestError rather than AuthenticationError.
+    A real auth-class exception for the same provider counts too."""
+    if "Incorrect API key" in str(exc):
+        return True
+    name = type(exc).__name__
+    return "Authentication" in name or name in ("UnauthorizedError",)
+
+
+def friendly_provider_error(exc: BaseException, *, provider: str, key_origin: str) -> str | None:
+    """Replacement banner for an xAI credential rejection, or None.
+
+    Other failures keep the existing truncated provider text. ``key_origin``
+    is ``settings``, ``env``, or ``none`` — never the secret itself.
+    """
+    if provider != "xai" or not _is_xai_auth_failure(exc):
+        return None
+    if key_origin == "env":
+        return _XAI_KEY_ENV
+    return _XAI_KEY_SETTINGS
 
 
 async def run_tool_loop(
@@ -715,12 +749,22 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
             # undiagnosable. litellm exceptions carry the provider's message
             # in str(exc); truncated here since some are verbose.
             print(f"[ai_chat] {type(exc).__name__} for model={litellm_model}: {exc}", flush=True)
-            detail = str(exc).strip()
-            if len(detail) > 300:
-                detail = detail[:300] + "..."
+            provider = litellm_model.partition("/")[0]
+            friendly = friendly_provider_error(
+                exc,
+                provider=provider,
+                key_origin=key_origin(session, user.tenant_id, provider),
+            )
+            if friendly is not None:
+                detail = friendly
+            else:
+                detail = str(exc).strip()
+                if len(detail) > 300:
+                    detail = detail[:300] + "..."
+                detail = f"The AI service failed mid-response: {type(exc).__name__}: {detail}"
             yield _sse({
                 "type": "error",
-                "detail": f"The AI service failed mid-response: {type(exc).__name__}: {detail}",
+                "detail": detail,
             })
 
     return StreamingResponse(stream(), media_type="text/event-stream")

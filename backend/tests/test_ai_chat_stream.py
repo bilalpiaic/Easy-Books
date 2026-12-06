@@ -280,6 +280,89 @@ def test_mid_stream_error_surfaces_provider_detail(client: TestClient, monkeypat
     assert "not found: no access" in captured.out
 
 
+_XAI_BAD_KEY = (
+    "litellm.BadRequestError: XaiException - "
+    '{"code":"invalid-argument","error":"Incorrect API key provided. '
+    'You can obtain an API key from https://console.x.ai."}'
+)
+
+
+def test_friendly_provider_error_rewrites_xai_key_rejection():
+    from routers.ai_chat import friendly_provider_error
+
+    class BadRequestError(Exception):
+        pass
+
+    class AuthenticationError(Exception):
+        pass
+
+    bad_key = BadRequestError(_XAI_BAD_KEY)
+    settings_msg = friendly_provider_error(bad_key, provider="xai", key_origin="settings")
+    assert settings_msg is not None
+    assert "saved for this company" in settings_msg
+    assert "litellm.BadRequestError" not in settings_msg
+    assert "console.x.ai" in settings_msg
+
+    env_msg = friendly_provider_error(bad_key, provider="xai", key_origin="env")
+    assert env_msg is not None
+    assert "XAI_API_KEY" in env_msg
+    assert "litellm.BadRequestError" not in env_msg
+
+    # Auth-class failures for xAI get the same treatment even without that phrase.
+    auth_msg = friendly_provider_error(
+        AuthenticationError("invalid token"), provider="xai", key_origin="env",
+    )
+    assert auth_msg is not None and "XAI_API_KEY" in auth_msg
+
+    # Unrelated failures stay on the truncated mid-response path.
+    assert friendly_provider_error(
+        ValueError("model `xai/grok-3-mini` not found"), provider="xai", key_origin="settings",
+    ) is None
+    assert friendly_provider_error(bad_key, provider="openai", key_origin="settings") is None
+
+
+def test_xai_incorrect_key_stream_uses_settings_or_env_sentence(client: TestClient, monkeypatch):
+    """The chat banner must not dump the raw LiteLLM exception when xAI
+    rejects the credential. Origin follows the company key vs XAI_API_KEY."""
+    class BadRequestError(Exception):
+        pass
+
+    async def fake_acompletion(**kwargs):
+        raise BadRequestError(_XAI_BAD_KEY)
+
+    monkeypatch.setattr("routers.ai_chat.litellm.acompletion", fake_acompletion)
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    auth = _signup(client, "st-xai-settings@t.com")
+    _install_ai(client, auth)
+    client.patch("/api/settings", headers=auth, json={"ai_api_key_xai": "xai-rejected"})
+    sid = _new_session(client, auth)
+    with client.stream(
+        "POST", "/api/ai/chat", headers=auth,
+        json={"session_id": sid, "message": "hi", "model": "xai/grok-3-mini"},
+    ) as r:
+        assert r.status_code == 200
+        events = _events(list(r.iter_lines()))
+    detail = events[-1]["detail"]
+    assert events[-1]["type"] == "error"
+    assert "saved for this company" in detail
+    assert "litellm.BadRequestError" not in detail
+
+    monkeypatch.setenv("XAI_API_KEY", "xai-env-rejected")
+    auth_env = _signup(client, "st-xai-env@t.com")
+    _install_ai(client, auth_env)
+    sid_env = _new_session(client, auth_env)
+    with client.stream(
+        "POST", "/api/ai/chat", headers=auth_env,
+        json={"session_id": sid_env, "message": "hi", "model": "xai/grok-3-mini"},
+    ) as r:
+        events = _events(list(r.iter_lines()))
+    detail = events[-1]["detail"]
+    assert "XAI_API_KEY" in detail
+    assert "litellm.BadRequestError" not in detail
+
+
 def test_ollama_call_translates_prefix_and_passes_api_base(client: TestClient, monkeypatch):
     """Ollama is stored/displayed everywhere as "ollama/<tag>" (matches the
     model dropdown and every other provider's own-name-as-prefix convention),
