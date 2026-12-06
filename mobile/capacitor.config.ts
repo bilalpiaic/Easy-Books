@@ -3,11 +3,19 @@ import type { CapacitorConfig } from "@capacitor/cli"
 /**
  * Thin WebView around the existing Next.js PWA.
  *
- * Set CAPACITOR_SERVER_URL to your hosted frontend (SaaS) so the shell loads
- * the live PWA (Serwist + OfflineBanner) instead of the local www splash.
- * Leave it unset for a local splash that explains how to point at a server.
+ * A blank CAPACITOR_SERVER_URL loads the production frontend. Set the
+ * variable to another origin to override that. Set it to "off" to keep the
+ * local www splash instead of opening a server.
  */
-const serverUrl = (process.env.CAPACITOR_SERVER_URL || "").trim()
+const PRODUCTION_SERVER_URL = "https://app.easy-books.app"
+
+function resolveServerUrl(): string {
+  const raw = (process.env.CAPACITOR_SERVER_URL ?? "").trim()
+  if (raw === "off") return ""
+  return raw || PRODUCTION_SERVER_URL
+}
+
+const serverUrl = resolveServerUrl()
 
 const config: CapacitorConfig = {
   appId: "app.easybooks.mobile",
