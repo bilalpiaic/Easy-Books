@@ -2,7 +2,7 @@
 
 > **November 2026 — read this first.** Vercel + Neon below is the **preview and historical serverless path**. It is not the paying-tenant host. The pilot spec is [`deploy/digitalocean/app.yaml`](./deploy/digitalocean/app.yaml): DigitalOcean App Platform in **`sgp1`** (Next.js web, FastAPI API, ARQ worker, Alembic migrate job, Managed Postgres 16, Valkey, Spaces). Application Waves A–D are on `main`. Creating that app is still [#429](https://github.com/bilalpiaic/Easy-Books/issues/429). Do not point production DNS at the Vercel projects. Desktop, Compose, and script installers are unchanged — [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md). Status: [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
-> **This document covers the Vercel + Neon preview path.**
+> **This document covers the Vercel + Neon preview path.** An optional second copy of the Next.js UI can run on Cloudflare Workers (see [Cloudflare Workers — second frontend](#cloudflare-workers--second-frontend)). That build does not replace the Vercel frontend, the Vercel API, or Neon.
 > For on-premise and self-hosted options, see [`DEPLOYMENT_LOCAL.md`](./DEPLOYMENT_LOCAL.md):
 > - **Script installer** — one-click, no Docker/Python/Node required
 > - **Docker Compose** — team/office LAN server; `docker compose up -d --build`
@@ -165,6 +165,34 @@ vercel --prod
 ```
 
 `FRONTEND_ORIGIN` accepts a comma-separated list (no trailing slashes) if you have preview + custom domains.
+
+---
+
+## Cloudflare Workers — second frontend
+
+This is a second host for the **Next.js UI only**. The API stays on the Vercel backend from step 3, and the database stays on Neon. [`frontend/vercel.json`](frontend/vercel.json) still builds with `next build`. `npm run build` still produces the standalone server used by Docker and the installers. Nothing here calls `vercel deploy` or changes `DATABASE_URL`.
+
+The Worker build is opt-in via `EASY_BOOKS_CF=1` ([`frontend/package.json`](frontend/package.json) scripts `build:cloudflare` and `deploy:cloudflare`). That flag skips `output: "standalone"` so OpenNext can consume the default Next output. Vercel does not set the flag.
+
+In the Cloudflare Workers project (the git integration that runs `npx wrangler deploy`):
+
+| Setting | Value |
+|---|---|
+| Root directory | `frontend` |
+| Node.js | 24 |
+| Build command | `npm ci && npm run build:cloudflare` |
+| Deploy command | `npx wrangler deploy` |
+| `NEXT_PUBLIC_API_URL` | Existing backend origin, no trailing slash (for example `https://easy-books-backend.vercel.app`) |
+
+Do not copy `DATABASE_URL` or `JWT_SECRET_KEY` onto the Worker. A deploy from the repository root, with no build step, fails because Wrangler finds neither a config nor a static site.
+
+After the Worker has a URL, append it to the existing Vercel API `FRONTEND_ORIGIN` as a **second** comma-separated origin. Keep the current Vercel frontend URL first so invite and reset emails still link there. Then redeploy the API only if you changed that env var.
+
+Local check, from `frontend/` (no Cloudflare login required for the build):
+
+```bash
+npm run build:cloudflare
+```
 
 ---
 

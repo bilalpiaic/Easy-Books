@@ -5,10 +5,15 @@ import { withSerwist } from "@serwist/turbopack";
 const _require = createRequire(import.meta.url);
 const { version } = _require("./package.json") as { version: string };
 
+// Self-contained server bundle for Docker / script installers.
+// Skip on Vercel — the platform uses its own Next.js output tracing.
+// Skip for the Cloudflare Worker build (EASY_BOOKS_CF=1). OpenNext consumes
+// the default Next output, and Vercel never sets this variable.
+const forCloudflare = process.env.EASY_BOOKS_CF === "1"
+const skipStandalone = Boolean(process.env.VERCEL) || forCloudflare
+
 const nextConfig: NextConfig = {
-  // Self-contained server bundle for Docker / script installers.
-  // Skip on Vercel — the platform uses its own Next.js output tracing.
-  ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
+  ...(skipStandalone ? {} : { output: "standalone" as const }),
   env: {
     NEXT_PUBLIC_APP_VERSION: version,
     // Stamped by install-and-run scripts at build time; empty in `npm run dev`

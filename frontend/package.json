@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
+    "build:cloudflare": "EASY_BOOKS_CF=1 opennextjs-cloudflare build",
+    "deploy:cloudflare": "EASY_BOOKS_CF=1 opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
@@ -26,7 +28,7 @@
     "i18next": "^26.3.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.14.0",
-    "next": "16.2.5",
+    "next": "16.5.0",
     "qrcode.react": "^4.2.0",
     "react": "19.2.4",
     "react-chartjs-2": "^5.3.1",
@@ -38,6 +40,7 @@
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.20.20",
     "@playwright/test": "^1.62.1",
     "@serwist/turbopack": "^9.5.12",
     "@storybook/addon-docs": "^10.5.5",
@@ -47,12 +50,14 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "esbuild": "^0.28.1",
+    "esbuild-wasm": "file:./stubs/esbuild-wasm",
     "eslint": "^9",
-    "eslint-config-next": "16.2.5",
+    "eslint-config-next": "16.5.0",
     "serwist": "^9.5.12",
     "storybook": "^10.5.5",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "wrangler": "^4.148.0"
   }
 }

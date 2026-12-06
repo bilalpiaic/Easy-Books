@@ -1,0 +1,7 @@
+{
+  "name": "esbuild-wasm",
+  "version": "0.28.1",
+  "private": true,
+  "description": "Resolves Serwist's unused esbuild-wasm import so the OpenNext Worker bundle can build. The service worker is generated with native esbuild.",
+  "main": "index.js"
+}
