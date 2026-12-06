@@ -5,6 +5,17 @@ All notable changes to Easy-Books will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] - 2026-12-06
+
+### Added
+
+- **OpenCode local AI provider.** A second self-hosted provider beside Ollama. Settings stores the server URL, username, optional HTTP Basic password, and `provider/model` tags. Chat calls OpenCode's stateless `POST /api/experimental/generate/text` endpoint, and accounting tool calls stay inside Easy-Books. Changing the server URL or username clears the saved password unless the same request stores a new one. Writing the default loopback URL or the default username does not clear it.
+- **Cloudflare Worker frontend.** An opt-in OpenNext build deploys the UI only. `wrangler deploy` and `wrangler preview` from the repo root build the Worker named `easy-books` before upload. The API and database stay on their current hosts.
+
+### Fixed
+
+- **xAI key errors.** A rejected inference key tells you whether that key came from Settings or `XAI_API_KEY`, instead of dumping the LiteLLM error. Pasted `Bearer` prefixes and quotes are stripped before the key is stored or sent. If looking up where the key came from fails, the original chat error still reaches the client.
+
 ## [3.2.0] - 2026-12-05
 
 ### Added

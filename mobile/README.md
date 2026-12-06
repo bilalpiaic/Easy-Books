@@ -45,7 +45,7 @@ See `store/STORE_LISTING.md`. Icons are copied from `frontend/public/icons/`.
 `mobile/scripts/ci-signed-build.sh` runs from `.github/workflows/release.yml`
 and from **Actions → Android**. The package id is `app.easybooks.mobile`.
 `versionName` is `mobile/package.json`. `versionCode` is
-`major * 10000 + minor * 100 + patch` (`3.1.15` → `30115`), so each release
+`major * 10000 + minor * 100 + patch` (`3.3.0` → `30300`), so each release
 sorts after the previous one on Play. Minor and patch stay below 100.
 
 | Secrets / variables | Effect |
@@ -64,6 +64,6 @@ Play Console cannot be created by the API. Once, in Play Console:
 
 The release workflow then puts the AAB on the internal track. Promote internal → production in Play Console, or set `PLAY_TRACK` to `production` after the listing is approved.
 
-**Actions → Android** builds the same artifacts from `main` and attaches them to an existing GitHub Release (default `v3.1.15`) without rebuilding the Windows and Linux installers.
+**Actions → Android** builds the same artifacts from `main` and attaches them to an existing GitHub Release (default `v3.3.0`) without rebuilding the Windows and Linux installers.
 
 iOS IPA signing still requires a macOS runner and Apple secrets (same pattern as Electron notarization in `release.yml`).
