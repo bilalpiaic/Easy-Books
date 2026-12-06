@@ -2772,7 +2772,7 @@ function AiAssistantSection() {
             </button>
           </div>
           <p className="text-xs text-[var(--text-primary)]/50">
-            OpenCode does not download models. Run <span className="font-mono">opencode serve</span>, connect it to a local engine such as Ollama, then tag a model as <span className="font-mono">provider/model</span> (the same id <span className="font-mono">GET /api/model</span> returns). Fetch models uses the saved URL and password. Pointing this app at <span className="font-mono">session.prompt</span> is not supported.
+            OpenCode does not download models. Run <span className="font-mono">opencode serve</span>, connect it to a local engine such as Ollama, then tag a model as <span className="font-mono">provider/model</span> (the same id <span className="font-mono">GET /api/model</span> returns). Fetch models uses the saved URL and password. Changing the server URL or username clears the saved password unless you enter it again before saving. Pointing this app at <span className="font-mono">session.prompt</span> is not supported.
           </p>
         </div>
       </div>

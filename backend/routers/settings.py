@@ -201,6 +201,10 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
     # rest of this endpoint is accountant+.
     if any(k in SECRET_SETTINGS_KEYS for k in updates) and user.role not in ("admin", "owner"):
         raise HTTPException(403, "Only admin or owner can set integration API credentials")
+    # The OpenCode URL and username decide where the write-only password is
+    # sent. Accountants must not retarget that destination.
+    if any(k in updates for k in ("ai_opencode_base_url", "ai_opencode_username")) and user.role not in ("admin", "owner"):
+        raise HTTPException(403, "Only admin or owner can configure the OpenCode server")
 
     # Some settings also live on the Tenant model (not just the KV table)
     tenant = session.get(Tenant, user.tenant_id)
@@ -245,6 +249,24 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
         err = opencode_tag_error(updates["ai_opencode_models"])
         if err:
             raise HTTPException(400, err)
+
+    # A new host or username must not inherit the previous HTTP Basic password.
+    # The caller re-sends the password in the same PATCH when it should stick.
+    if "ai_opencode_password" not in updates and any(
+        k in updates for k in ("ai_opencode_base_url", "ai_opencode_username")
+    ):
+        destination_changed = False
+        for key in ("ai_opencode_base_url", "ai_opencode_username"):
+            if key not in updates:
+                continue
+            row = session.exec(
+                select(Settings).where(Settings.tenant_id == user.tenant_id, Settings.key == key)
+            ).first()
+            current = row.value if row and row.value else ""
+            if updates[key] != current:
+                destination_changed = True
+        if destination_changed:
+            updates["ai_opencode_password"] = ""
 
     # Keep Tenant.base_currency in sync with the "currency" KV setting
     if "currency" in updates and tenant:

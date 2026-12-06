@@ -222,6 +222,50 @@ def test_opencode_settings_redact_password_and_reject_bad_tags(client, monkeypat
     assert data["default_model"] == "opencode/ollama/qwen3.5"
 
 
+def test_opencode_destination_change_cannot_forward_the_password(client, monkeypatch):
+    """Accountants cannot retarget the server. A URL or username change drops
+    the saved password unless this same request sets a new one."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    auth = _signup(client, "oc-dest@t.com")
+    _install_ai(client, auth)
+    client.post("/api/users", headers=auth, json={
+        "email": "oc-dest-a@t.com", "password": "password123",
+        "full_name": "A", "role": "accountant",
+    })
+    login = client.post("/api/auth/login", data={"username": "oc-dest-a@t.com", "password": "password123"})
+    accountant = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    saved = client.patch("/api/settings", headers=auth, json={
+        "ai_opencode_base_url": "http://127.0.0.1:4096",
+        "ai_opencode_password": "password1234",
+    })
+    assert saved.status_code == 200, saved.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["opencode_password"] == "••••1234"
+
+    moved = client.patch("/api/settings", headers=accountant, json={
+        "ai_opencode_base_url": "https://books.example.com",
+    })
+    assert moved.status_code == 403, moved.text
+    renamed = client.patch("/api/settings", headers=accountant, json={
+        "ai_opencode_username": "other-user",
+    })
+    assert renamed.status_code == 403, renamed.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["opencode_password"] == "••••1234"
+
+    cleared = client.patch("/api/settings", headers=auth, json={
+        "ai_opencode_base_url": "http://127.0.0.1:4097",
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["opencode_password"] is None
+
+    kept = client.patch("/api/settings", headers=auth, json={
+        "ai_opencode_base_url": "http://127.0.0.1:4098",
+        "ai_opencode_password": "password1234",
+    })
+    assert kept.status_code == 200, kept.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["opencode_password"] == "••••1234"
+
+
 def test_opencode_model_fetch_uses_saved_server(client, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     auth = _signup(client, "oc-fetch@t.com")
