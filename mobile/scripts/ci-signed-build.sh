@@ -13,6 +13,29 @@ if [ ! -d android ]; then npx cap add android; fi
 if [ ! -d ios ]; then npx cap add ios || echo "ios template skipped (non-mac is fine)"; fi
 npx cap sync
 
+# A blank CAPACITOR_SERVER_URL must still bake the production origin.
+# CAPACITOR_SERVER_URL=off is the only way to ship the local splash.
+python3 - <<'PY'
+import json, os, sys
+raw = os.environ.get("CAPACITOR_SERVER_URL", "").strip()
+if raw == "off":
+    print("CAPACITOR_SERVER_URL=off — local splash, no server.url required.")
+    sys.exit(0)
+path = "android/app/src/main/assets/capacitor.config.json"
+with open(path, encoding="utf-8") as fh:
+    cfg = json.load(fh)
+url = ((cfg.get("server") or {}).get("url") or "").strip()
+if not url.startswith("http://") and not url.startswith("https://"):
+    print(
+        f"{path} has no server.url. Leave CAPACITOR_SERVER_URL blank to use "
+        "https://app.easy-books.app, set it to an origin, or set it to off "
+        "for the local splash.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+print(f"WebView server.url={url}")
+PY
+
 eval "$(python3 scripts/version_code.py --export)"
 export ORG_GRADLE_PROJECT_VERSION_NAME="$VERSION_NAME"
 export ORG_GRADLE_PROJECT_VERSION_CODE="$VERSION_CODE"

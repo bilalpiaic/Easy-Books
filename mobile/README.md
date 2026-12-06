@@ -6,10 +6,18 @@ worker, `/~offline` fallback, and `OfflineBanner` already in the web app.
 
 ## Point the WebView at the PWA
 
+`npx cap sync` bakes the WebView origin into the native project. With
+`CAPACITOR_SERVER_URL` unset or blank, that origin is
+`https://app.easy-books.app`. Set the variable to another `https://` host to
+override it. Set `CAPACITOR_SERVER_URL=off` to keep the local splash in
+`www/index.html` (the cream page that only explains the shell).
+
 ```bash
 cd mobile
 npm ci
-export CAPACITOR_SERVER_URL=https://your-easy-books-host
+# optional override (blank already points at production):
+# export CAPACITOR_SERVER_URL=https://your-easy-books-host
+# export CAPACITOR_SERVER_URL=off
 npx cap add android   # once
 npx cap add ios       # once, on macOS for Xcode
 npx cap sync
@@ -19,6 +27,12 @@ npx cap open ios
 
 `FRONTEND_ORIGIN` on the API must include that host. Capacitor local origins
 (`capacitor://localhost`, `https://localhost`) are always added to CORS.
+
+Uninstall the current Easy-Books app before sideloading a new APK. Android
+rejects the update when the signing key differs (a debug sideload versus the
+Play upload key) and reports "App not installed". The first launch needs a
+network: the service worker and offline banner exist only after
+`https://app.easy-books.app` has loaded once.
 
 ## Push (overdue / approvals)
 
@@ -53,7 +67,7 @@ sorts after the previous one on Play. Minor and patch stay below 100.
 | none | Debug-signed APK on the GitHub Release (`Easy-Books-<version>-debug.apk`). Installable for sideload. Not sent to Play. |
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | Signed release AAB and APK (`Easy-Books-<version>.aab` / `.apk`). This keystore is the Play **upload** key. |
 | those, plus `PLAY_SERVICE_ACCOUNT_JSON` | Uploads the AAB to the Play track in `PLAY_TRACK` (repository variable, default `internal`). |
-| `CAPACITOR_SERVER_URL` (repository variable) | WebView origin baked in at `cap sync`. Without it the shell shows the local splash. |
+| `CAPACITOR_SERVER_URL` (repository variable) | WebView origin baked in at `cap sync`. Blank uses `https://app.easy-books.app`. `off` keeps the local splash. |
 
 Play Console cannot be created by the API. Once, in Play Console:
 
@@ -64,6 +78,6 @@ Play Console cannot be created by the API. Once, in Play Console:
 
 The release workflow then puts the AAB on the internal track. Promote internal → production in Play Console, or set `PLAY_TRACK` to `production` after the listing is approved.
 
-**Actions → Android** builds the same artifacts from `main` and attaches them to an existing GitHub Release (default `v3.3.0`) without rebuilding the Windows and Linux installers.
+**Actions → Android** builds the same artifacts from the branch you select and attaches them to an existing GitHub Release (`release_tag`, default `v3.3.0`) without rebuilding the Windows and Linux installers. A blank `CAPACITOR_SERVER_URL` repository variable still opens `https://app.easy-books.app`.
 
 iOS IPA signing still requires a macOS runner and Apple secrets (same pattern as Electron notarization in `release.yml`).
