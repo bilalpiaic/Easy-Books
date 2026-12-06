@@ -85,6 +85,25 @@ def test_tenant_key_wins_over_env(client, monkeypatch):
         assert resolve_api_key(s, tid, "xai") == "xai-tenant"
 
 
+def test_pasted_api_key_noise_is_stripped_and_origin_reported(client, monkeypatch):
+    """A key pasted with a Bearer prefix and quotes must still be the secret
+    that is sent. A company key wins over XAI_API_KEY; origin names the
+    source without returning the secret."""
+    from services.ai_providers import key_origin, resolve_api_key
+    monkeypatch.setenv("XAI_API_KEY", "  Bearer 'xai-env-key'  ")
+    tid = _tenant(monkeypatch)
+    _set_key(tid, "ai_api_key_xai", "  Bearer 'xai-tenant-key-abc1'  ")
+    with Session(_db.engine) as s:
+        assert resolve_api_key(s, tid, "xai") == "xai-tenant-key-abc1"
+        assert key_origin(s, tid, "xai") == "settings"
+
+    tid_env = _tenant(monkeypatch)
+    with Session(_db.engine) as s:
+        assert resolve_api_key(s, tid_env, "xai") == "xai-env-key"
+        assert key_origin(s, tid_env, "xai") == "env"
+        assert key_origin(s, tid_env, "openai") == "none"
+
+
 def test_validate_model_happy_and_sad_paths(client, monkeypatch):
     from services.ai_providers import validate_model
     tid = _tenant(monkeypatch)
@@ -212,6 +231,28 @@ def test_key_status_masked_and_admin_only(client, monkeypatch):
     r = client.post("/api/auth/login", data={"username": "prov3v@t.com", "password": "password123"})
     viewer = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert client.get("/api/ai/key-status", headers=viewer).status_code == 403
+
+
+def test_blank_ai_key_paste_does_not_configure_provider(client, monkeypatch):
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    auth = _signup(client, "prov-xai-blank@t.com")
+    _install_ai(client, auth)
+    r = client.patch("/api/settings", headers=auth, json={"ai_api_key_xai": "   Bearer ''  "})
+    assert r.status_code == 200, r.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["xai"] is None
+    providers = client.get("/api/ai/models", headers=auth).json()["providers"]
+    assert all(p["provider"] != "xai" for p in providers)
+
+
+def test_settings_stores_normalized_xai_key(client, monkeypatch):
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    auth = _signup(client, "prov-xai-paste@t.com")
+    _install_ai(client, auth)
+    r = client.patch("/api/settings", headers=auth, json={
+        "ai_api_key_xai": "  Bearer 'xai-live-secret-9Zq1'  ",
+    })
+    assert r.status_code == 200, r.text
+    assert client.get("/api/ai/key-status", headers=auth).json()["xai"] == "••••9Zq1"
 
 
 def test_xai_key_round_trip_via_settings_and_models(client, monkeypatch):
