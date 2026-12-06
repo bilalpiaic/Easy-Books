@@ -2409,8 +2409,8 @@ function AiAssistantSection() {
       const rl = s.ai_rate_limit_per_hour || ""
       const obu = s.ai_ollama_base_url || ""
       const om = (s.ai_ollama_models || "").split(",").map(t => t.trim()).filter(Boolean)
-      const ocUrl = s.ai_opencode_base_url || ""
-      const ocUser = s.ai_opencode_username || ""
+      const ocUrl = s.ai_opencode_base_url || "http://127.0.0.1:4096"
+      const ocUser = s.ai_opencode_username || "opencode"
       const ocModels = (s.ai_opencode_models || "").split(",").map(t => t.trim()).filter(Boolean)
       setDefaultModel(dm)
       setRateLimit(rl)

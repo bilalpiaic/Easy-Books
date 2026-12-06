@@ -167,12 +167,21 @@ def opencode_models(session: Session, tenant_id: int) -> list[str]:
     return tags
 
 
+def opencode_effective_base_url(value: Optional[str]) -> str:
+    """Blank and a trailing slash use the same server as the default."""
+    return (value or "").strip().rstrip("/") or OPENCODE_DEFAULT_BASE_URL
+
+
+def opencode_effective_username(value: Optional[str]) -> str:
+    return (value or "").strip() or OPENCODE_DEFAULT_USERNAME
+
+
 def opencode_base_url(session: Session, tenant_id: int) -> str:
-    return _setting(session, tenant_id, OPENCODE_BASE_URL_SETTING) or OPENCODE_DEFAULT_BASE_URL
+    return opencode_effective_base_url(_setting(session, tenant_id, OPENCODE_BASE_URL_SETTING))
 
 
 def opencode_username(session: Session, tenant_id: int) -> str:
-    return (_setting(session, tenant_id, OPENCODE_USERNAME_SETTING) or "").strip() or OPENCODE_DEFAULT_USERNAME
+    return opencode_effective_username(_setting(session, tenant_id, OPENCODE_USERNAME_SETTING))
 
 
 def opencode_password(session: Session, tenant_id: int) -> Optional[str]:

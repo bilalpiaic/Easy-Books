@@ -251,19 +251,26 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
             raise HTTPException(400, err)
 
     # A new host or username must not inherit the previous HTTP Basic password.
+    # Compare the effective destination: an unset URL already means
+    # http://127.0.0.1:4096, and a blank username already means "opencode".
     # The caller re-sends the password in the same PATCH when it should stick.
     if "ai_opencode_password" not in updates and any(
         k in updates for k in ("ai_opencode_base_url", "ai_opencode_username")
     ):
+        from services.ai_providers import opencode_effective_base_url, opencode_effective_username
+        normalizer = {
+            "ai_opencode_base_url": opencode_effective_base_url,
+            "ai_opencode_username": opencode_effective_username,
+        }
         destination_changed = False
-        for key in ("ai_opencode_base_url", "ai_opencode_username"):
+        for key, normalize in normalizer.items():
             if key not in updates:
                 continue
             row = session.exec(
                 select(Settings).where(Settings.tenant_id == user.tenant_id, Settings.key == key)
             ).first()
             current = row.value if row and row.value else ""
-            if updates[key] != current:
+            if normalize(updates[key]) != normalize(current):
                 destination_changed = True
         if destination_changed:
             updates["ai_opencode_password"] = ""

@@ -265,6 +265,21 @@ def test_opencode_destination_change_cannot_forward_the_password(client, monkeyp
     assert kept.status_code == 200, kept.text
     assert client.get("/api/ai/key-status", headers=auth).json()["opencode_password"] == "••••1234"
 
+    # Unset already means the default host and username. Writing those
+    # placeholders, including a trailing slash, is the same destination.
+    fresh = _signup(client, "oc-dest-default@t.com")
+    _install_ai(client, fresh)
+    only_pw = client.patch("/api/settings", headers=fresh, json={
+        "ai_opencode_password": "password1234",
+    })
+    assert only_pw.status_code == 200, only_pw.text
+    same_host = client.patch("/api/settings", headers=fresh, json={
+        "ai_opencode_base_url": "http://127.0.0.1:4096/",
+        "ai_opencode_username": "opencode",
+    })
+    assert same_host.status_code == 200, same_host.text
+    assert client.get("/api/ai/key-status", headers=fresh).json()["opencode_password"] == "••••1234"
+
 
 def test_opencode_model_fetch_uses_saved_server(client, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
