@@ -174,7 +174,11 @@ This is a second host for the **Next.js UI only**. The API stays on the Vercel b
 
 The Worker build is opt-in via `EASY_BOOKS_CF=1` ([`frontend/package.json`](frontend/package.json) scripts `build:cloudflare` and `deploy:cloudflare`). That flag skips `output: "standalone"` so OpenNext can consume the default Next output. Vercel does not set the flag.
 
-In the Cloudflare Workers project (the git integration that runs `npx wrangler deploy`):
+The connected Worker is named `easy-books`. Both Wrangler configs use that name. A mismatch fails the build before the app compiles.
+
+[`wrangler.jsonc`](wrangler.jsonc) at the repo root is what `npx wrangler deploy` and `npx wrangler preview` read when the Cloudflare root directory is the repository root. Wrangler runs `npm ci` and `npm run build:cloudflare` in `frontend/` before upload. [`.node-version`](.node-version) asks the build image for Node 24.
+
+Optional dashboard settings, if you set the root directory to the frontend app instead:
 
 | Setting | Value |
 |---|---|
@@ -184,7 +188,7 @@ In the Cloudflare Workers project (the git integration that runs `npx wrangler d
 | Deploy command | `npx wrangler deploy` |
 | `NEXT_PUBLIC_API_URL` | Existing backend origin, no trailing slash (for example `https://easy-books-backend.vercel.app`) |
 
-Do not copy `DATABASE_URL` or `JWT_SECRET_KEY` onto the Worker. A deploy from the repository root, with no build step, fails because Wrangler finds neither a config nor a static site.
+Do not copy `DATABASE_URL` or `JWT_SECRET_KEY` onto the Worker.
 
 After the Worker has a URL, append it to the existing Vercel API `FRONTEND_ORIGIN` as a **second** comma-separated origin. Keep the current Vercel frontend URL first so invite and reset emails still link there. Then redeploy the API only if you changed that env var.
 
