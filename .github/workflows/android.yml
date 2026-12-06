@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release that receives the APK/AAB (e.g. v3.1.15)"
+        description: "GitHub Release that receives the APK/AAB (e.g. v3.3.0)"
         required: true
-        default: "v3.1.15"
+        default: "v3.3.0"
 
 permissions:
   contents: write
