@@ -19,6 +19,9 @@ node_modules/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/.open-next/
+frontend/.wrangler/
+frontend/.dev.vars
 frontend/.env.local
 
 # Vercel
