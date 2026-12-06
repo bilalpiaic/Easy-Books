@@ -5,6 +5,12 @@ All notable changes to Easy-Books will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.1] - 2026-12-06
+
+### Fixed
+
+- **Android shell.** A blank `CAPACITOR_SERVER_URL` opens `https://app.easy-books.app` inside the app. Set the variable to `off` to keep the local splash. The Android build fails when `cap sync` writes no server address. `versionCode` for this release is `30301`.
+
 ## [3.3.0] - 2026-12-06
 
 ### Added
