@@ -321,6 +321,70 @@ def test_friendly_provider_error_rewrites_xai_key_rejection():
     assert friendly_provider_error(bad_key, provider="openai", key_origin="settings") is None
 
 
+def test_non_xai_failure_does_not_query_key_origin(client: TestClient, monkeypatch):
+    """A database error on the request session must still become an error
+    event. Looking up the xAI key origin would query that same session and
+    raise again, so non-xAI failures skip the lookup entirely."""
+    auth, sid = _setup(client, "st-db-err@t.com", monkeypatch)
+    called = []
+
+    def boom(*_args, **_kwargs):
+        called.append(1)
+        raise RuntimeError("PendingRollbackError")
+
+    monkeypatch.setattr("routers.ai_chat.key_origin", boom)
+
+    async def fake_acompletion(**kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr("routers.ai_chat.litellm.acompletion", fake_acompletion)
+
+    with client.stream("POST", "/api/ai/chat", headers=auth,
+                       json={"session_id": sid, "message": "hi"}) as r:
+        events = _events(list(r.iter_lines()))
+
+    assert events[-1]["type"] == "error"
+    assert "database is locked" in events[-1]["detail"]
+    assert "PendingRollbackError" not in events[-1]["detail"]
+    assert called == []
+
+
+def test_xai_origin_lookup_failure_still_emits_error(client: TestClient, monkeypatch):
+    """If the key-origin query itself fails, the original xAI rejection is
+    still delivered. The lookup error must not become the banner."""
+    class BadRequestError(Exception):
+        pass
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    auth = _signup(client, "st-xai-origin-fail@t.com")
+    _install_ai(client, auth)
+    client.patch("/api/settings", headers=auth, json={"ai_api_key_xai": "xai-rejected"})
+    sid = _new_session(client, auth)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("PendingRollbackError")
+
+    monkeypatch.setattr("routers.ai_chat.key_origin", boom)
+
+    async def fake_acompletion(**kwargs):
+        raise BadRequestError(_XAI_BAD_KEY)
+
+    monkeypatch.setattr("routers.ai_chat.litellm.acompletion", fake_acompletion)
+
+    with client.stream(
+        "POST", "/api/ai/chat", headers=auth,
+        json={"session_id": sid, "message": "hi", "model": "xai/grok-3-mini"},
+    ) as r:
+        events = _events(list(r.iter_lines()))
+
+    detail = events[-1]["detail"]
+    assert events[-1]["type"] == "error"
+    assert "saved for this company" in detail
+    assert "PendingRollbackError" not in detail
+    assert "litellm.BadRequestError" not in detail
+
+
 def test_xai_incorrect_key_stream_uses_settings_or_env_sentence(client: TestClient, monkeypatch):
     """The chat banner must not dump the raw LiteLLM exception when xAI
     rejects the credential. Origin follows the company key vs XAI_API_KEY."""

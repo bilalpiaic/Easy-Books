@@ -284,6 +284,20 @@ def friendly_provider_error(exc: BaseException, *, provider: str, key_origin: st
     return _XAI_KEY_SETTINGS
 
 
+def _client_error_detail(exc: BaseException, *, provider: str, origin: str | None) -> str:
+    """Text for the SSE error event. ``origin`` is None when this failure
+    is not an xAI credential rejection, so no Settings read is required."""
+    friendly = None
+    if origin is not None:
+        friendly = friendly_provider_error(exc, provider=provider, key_origin=origin)
+    if friendly is not None:
+        return friendly
+    detail = str(exc).strip()
+    if len(detail) > 300:
+        detail = detail[:300] + "..."
+    return f"The AI service failed mid-response: {type(exc).__name__}: {detail}"
+
+
 async def run_tool_loop(
     messages: list[dict],
     tools: list[dict],
@@ -750,18 +764,25 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
             # in str(exc); truncated here since some are verbose.
             print(f"[ai_chat] {type(exc).__name__} for model={litellm_model}: {exc}", flush=True)
             provider = litellm_model.partition("/")[0]
-            friendly = friendly_provider_error(
-                exc,
-                provider=provider,
-                key_origin=key_origin(session, user.tenant_id, provider),
-            )
-            if friendly is not None:
-                detail = friendly
-            else:
-                detail = str(exc).strip()
-                if len(detail) > 300:
-                    detail = detail[:300] + "..."
-                detail = f"The AI service failed mid-response: {type(exc).__name__}: {detail}"
+            # Only an xAI credential rejection needs to know whether the key
+            # came from Settings or the environment. Any other failure —
+            # including a broken DB session after commit() — must not query
+            # Settings, or that second exception would replace this one and
+            # the client would never see an error event.
+            origin: str | None = None
+            if provider == "xai" and _is_xai_auth_failure(exc):
+                try:
+                    origin = key_origin(session, user.tenant_id, provider)
+                except Exception as origin_exc:
+                    print(
+                        f"[ai_chat] key origin lookup failed: {type(origin_exc).__name__}",
+                        flush=True,
+                    )
+                    origin = "none"
+            try:
+                detail = _client_error_detail(exc, provider=provider, origin=origin)
+            except Exception:
+                detail = f"The AI service failed mid-response: {type(exc).__name__}"
             yield _sse({
                 "type": "error",
                 "detail": detail,
