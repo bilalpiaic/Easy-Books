@@ -315,6 +315,65 @@ def test_ollama_call_translates_prefix_and_passes_api_base(client: TestClient, m
     assert msgs[1]["model"] == "ollama/llama3.1:8b"   # persisted form, not ollama_chat/
 
 
+def test_opencode_tool_shim_runs_books_tool_not_a_session(client: TestClient, monkeypatch):
+    """OpenCode stays on generate/text. A tool-call JSON reply runs one
+    accounting tool inside this app; the persisted model id stays opencode/…;
+    LiteLLM is not called."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    auth = _signup(client, "oc-stream@t.com")
+    _install_ai(client, auth)
+    client.patch("/api/settings", headers=auth, json={
+        "ai_opencode_models": "ollama/qwen3.5",
+        "ai_opencode_base_url": "http://127.0.0.1:4096",
+        "ai_opencode_username": "local-user",
+    })
+    client.patch("/api/settings", headers=auth, json={"ai_opencode_password": "password123"})
+    sid = _new_session(client, auth)
+
+    prompts = []
+
+    async def fake_generate_text(*, base_url, username, password, model, prompt, timeout=60):
+        prompts.append(prompt)
+        assert base_url == "http://127.0.0.1:4096"
+        assert username == "local-user"
+        assert password == "password123"
+        assert model == "opencode/ollama/qwen3.5"
+        assert "/api/session" not in prompt
+        if "You are a routing classifier" in prompt:
+            return "general"
+        if "You are a silent fact-checker" in prompt:
+            return "Sources are available."
+        if "You are the presentation layer" in prompt:
+            return "Report sources are available."
+        if "Tool result:" in prompt:
+            return "Sources are available."
+        return '{"tool_calls":[{"name":"list_report_sources","arguments":{}}]}'
+
+    async def fail_litellm(**kwargs):
+        raise AssertionError(f"LiteLLM should not be called for OpenCode: {kwargs.get('model')}")
+
+    def fail_http(*args, **kwargs):
+        raise AssertionError("OpenCode HTTP client must not be opened from the chat path")
+
+    monkeypatch.setattr("services.opencode_llm.generate_text", fake_generate_text)
+    monkeypatch.setattr("routers.ai_chat.litellm.acompletion", fail_litellm)
+    monkeypatch.setattr("services.opencode_llm.httpx.AsyncClient", fail_http)
+    monkeypatch.setattr("services.opencode_llm.httpx.Client", fail_http)
+
+    with client.stream("POST", "/api/ai/chat", headers=auth,
+                       json={"session_id": sid, "message": "what data can I query?", "model": "opencode/ollama/qwen3.5"}) as r:
+        assert r.status_code == 200
+        events = _events(list(r.iter_lines()))
+
+    assert any(e["type"] == "tool_start" and "data sources" in e["label"] for e in events)
+    done = events[-1]
+    assert done["type"] == "done"
+    assert "Report sources are available." in done["reply"]
+    assert len(prompts) == 5  # triage, tool call, tool follow-up, reviewer, drafting
+    msgs = client.get(f"/api/ai/sessions/{sid}/messages", headers=auth).json()
+    assert msgs[1]["model"] == "opencode/ollama/qwen3.5"
+
+
 def test_no_providers_returns_503(client: TestClient, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     auth = _signup(client, "st4@t.com")

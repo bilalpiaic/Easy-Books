@@ -88,7 +88,8 @@ backend/
 │   ├── report_sources/  # Declarative data-source registry — the report-builder security boundary
 │   ├── ai_tools.py      # AI assistant tool registry (~50 read-only ToolDefs wrapping report fns)
 │   ├── ai_agents.py     # AI specialist-agent registry (11 agents, module-gated via required_module)
-│   ├── ai_providers.py  # Multi-provider LLM registry (anthropic/openai/gemini/ollama, cheap tier)
+│   ├── ai_providers.py  # Multi-provider LLM registry (anthropic/openai/gemini/xai/ollama/opencode, cheap tier)
+│   ├── opencode_llm.py  # Local OpenCode generate/text client (no coding-agent session)
 │   ├── depreciation.py  # Asset depreciation schedules
 │   ├── pdf.py  email.py # Document rendering + SMTP delivery
 │   ├── healthcare_posting.py  tracker_posting.py  franchise_posting.py  # domain GL posting

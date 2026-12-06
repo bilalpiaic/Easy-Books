@@ -151,8 +151,10 @@ def test_free_plan_patch_modules_spinning_403(client, monkeypatch):
 def test_ssrf_allows_unresolved_public_host_and_ollama_loopback():
     assert public_url_error("https://hooks.example/eb") is None
     assert public_url_error("http://localhost:11434", allow_loopback=True) is None
+    assert public_url_error("http://127.0.0.1:4096", allow_loopback=True) is None
     assert public_url_error("http://127.0.0.1:11434") is not None
     assert public_url_error("http://169.254.169.254/") is not None
+    assert public_url_error("http://169.254.169.254/", allow_loopback=True) is not None
     assert public_url_error("ftp://example.com") is not None
 
 
@@ -169,6 +171,18 @@ def test_settings_url_fields_reject_metadata(client, admin_headers):
         json={"ai_ollama_base_url": "http://localhost:11434"},
     )
     assert ok.status_code == 200, ok.text
+    loopback = client.patch(
+        "/api/settings",
+        headers=admin_headers,
+        json={"ai_opencode_base_url": "http://127.0.0.1:4096"},
+    )
+    assert loopback.status_code == 200, loopback.text
+    blocked = client.patch(
+        "/api/settings",
+        headers=admin_headers,
+        json={"ai_opencode_base_url": "http://169.254.169.254/"},
+    )
+    assert blocked.status_code == 400, blocked.text
 
 
 def test_encrypt_settings_script_is_idempotent(client, monkeypatch):
