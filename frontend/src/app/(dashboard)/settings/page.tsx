@@ -2321,8 +2321,9 @@ type AiKeyStatus = {
   openai: string | null
   gemini: string | null
   xai: string | null
+  opencode_password?: string | null
 }
-type AiProviderId = keyof AiKeyStatus
+type AiProviderId = "anthropic" | "openai" | "gemini" | "xai"
 
 const AI_PROVIDERS: {
   id: AiProviderId
@@ -2370,7 +2371,23 @@ function AiAssistantSection() {
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState("")
   const [ollamaModels, setOllamaModels] = useState<string[]>([])
   const [ollamaTagInput, setOllamaTagInput] = useState("")
-  const initial = useRef({ defaultModel: "", rateLimit: "", ollamaBaseUrl: "", ollamaModels: [] as string[] })
+  // OpenCode (`opencode serve`): URL, username, and provider/model tags
+  // round-trip. The password is write-only, like a cloud key.
+  const [opencodeBaseUrl, setOpencodeBaseUrl] = useState("")
+  const [opencodeUsername, setOpencodeUsername] = useState("")
+  const [opencodePassword, setOpencodePassword] = useState("")
+  const [opencodeModels, setOpencodeModels] = useState<string[]>([])
+  const [opencodeTagInput, setOpencodeTagInput] = useState("")
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const initial = useRef({
+    defaultModel: "",
+    rateLimit: "",
+    ollamaBaseUrl: "",
+    ollamaModels: [] as string[],
+    opencodeBaseUrl: "",
+    opencodeUsername: "",
+    opencodeModels: [] as string[],
+  })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState("")
@@ -2392,11 +2409,20 @@ function AiAssistantSection() {
       const rl = s.ai_rate_limit_per_hour || ""
       const obu = s.ai_ollama_base_url || ""
       const om = (s.ai_ollama_models || "").split(",").map(t => t.trim()).filter(Boolean)
+      const ocUrl = s.ai_opencode_base_url || ""
+      const ocUser = s.ai_opencode_username || ""
+      const ocModels = (s.ai_opencode_models || "").split(",").map(t => t.trim()).filter(Boolean)
       setDefaultModel(dm)
       setRateLimit(rl)
       setOllamaBaseUrl(obu)
       setOllamaModels(om)
-      initial.current = { defaultModel: dm, rateLimit: rl, ollamaBaseUrl: obu, ollamaModels: om }
+      setOpencodeBaseUrl(ocUrl)
+      setOpencodeUsername(ocUser)
+      setOpencodeModels(ocModels)
+      initial.current = {
+        defaultModel: dm, rateLimit: rl, ollamaBaseUrl: obu, ollamaModels: om,
+        opencodeBaseUrl: ocUrl, opencodeUsername: ocUser, opencodeModels: ocModels,
+      }
     }).catch(() => {})
   }, [])
 
@@ -2408,6 +2434,69 @@ function AiAssistantSection() {
   }
   const removeOllamaTag = (tag: string) => {
     setOllamaModels(prev => prev.filter(t => t !== tag))
+  }
+  const addOpencodeTags = (raw: string) => {
+    const tags = raw.split(",").map(t => t.trim()).filter(Boolean)
+    if (tags.length === 0) return
+    const bad = tags.filter(t => {
+      const [provider, ...rest] = t.split("/")
+      return !provider || rest.join("/").length === 0
+    })
+    if (bad.length > 0) {
+      setError("OpenCode tags must be provider/model, for example ollama/qwen3.5")
+      return
+    }
+    setError("")
+    setOpencodeModels(prev => Array.from(new Set([...prev, ...tags])))
+    setOpencodeTagInput("")
+  }
+  const removeOpencodeTag = (tag: string) => {
+    setOpencodeModels(prev => prev.filter(t => t !== tag))
+  }
+  const fetchOpencodeModels = async () => {
+    if (
+      opencodeBaseUrl !== initial.current.opencodeBaseUrl
+      || opencodeUsername !== initial.current.opencodeUsername
+      || opencodePassword
+    ) {
+      setError("Save the OpenCode server URL, username, and password before fetching models.")
+      return
+    }
+    setFetchingModels(true)
+    setError("")
+    try {
+      const data = await apiFetch<{ models: string[] }>("/api/ai/opencode/models")
+      const tags = (data.models || []).map(t => t.trim()).filter(t => t.includes("/"))
+      if (tags.length === 0) {
+        setError("OpenCode did not return any chat models.")
+        return
+      }
+      setOpencodeModels(Array.from(new Set(tags)))
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+  const handleClearOpencodePassword = async () => {
+    const ok = await confirm({
+      title: "Clear the OpenCode server password?",
+      confirmLabel: "Clear password",
+      danger: true,
+    })
+    if (!ok) return
+    setError("")
+    try {
+      await apiFetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ai_opencode_password: "" }),
+      })
+      setOpencodePassword("")
+      loadKeyStatus()
+    } catch (err) {
+      setError((err as Error).message)
+    }
   }
 
   const handleClearKey = async (provider: AiProviderId, label: string) => {
@@ -2445,6 +2534,12 @@ function AiAssistantSection() {
       if (ollamaModels.join(",") !== initial.current.ollamaModels.join(",")) {
         payload.ai_ollama_models = ollamaModels.join(",")
       }
+      if (opencodeBaseUrl !== initial.current.opencodeBaseUrl) payload.ai_opencode_base_url = opencodeBaseUrl
+      if (opencodeUsername !== initial.current.opencodeUsername) payload.ai_opencode_username = opencodeUsername
+      if (opencodePassword) payload.ai_opencode_password = opencodePassword
+      if (opencodeModels.join(",") !== initial.current.opencodeModels.join(",")) {
+        payload.ai_opencode_models = opencodeModels.join(",")
+      }
 
       if (Object.keys(payload).length > 0) {
         await apiFetch("/api/settings", {
@@ -2454,7 +2549,11 @@ function AiAssistantSection() {
         })
       }
       setNewKeys({ anthropic: "", openai: "", gemini: "", xai: "" })
-      initial.current = { defaultModel, rateLimit, ollamaBaseUrl, ollamaModels }
+      setOpencodePassword("")
+      initial.current = {
+        defaultModel, rateLimit, ollamaBaseUrl, ollamaModels,
+        opencodeBaseUrl, opencodeUsername, opencodeModels,
+      }
       loadKeyStatus()
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
@@ -2588,6 +2687,94 @@ function AiAssistantSection() {
             Tag names must exactly match what `ollama list` shows on your server. Run `ollama pull &lt;model&gt;` first if it isn&apos;t listed there yet.
           </p>
         </div>
+
+        <div className="pt-4 border-t border-[var(--border)] space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <label className="block text-xs font-medium text-[var(--text-primary)]/60">
+              OpenCode (Local) — self-hosted gateway, optional password
+            </label>
+            <span className="text-xs font-mono text-[var(--text-primary)]/60">
+              {statusLoading ? "…" : (keyStatus?.opencode_password || "No password")}
+            </span>
+          </div>
+          <input
+            type="text"
+            placeholder="Server URL — http://127.0.0.1:4096"
+            value={opencodeBaseUrl}
+            onChange={e => setOpencodeBaseUrl(e.target.value)}
+            className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm"
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              placeholder="Username — opencode"
+              value={opencodeUsername}
+              onChange={e => setOpencodeUsername(e.target.value)}
+              className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm"
+            />
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="Server password (optional, write-only)"
+              value={opencodePassword}
+              onChange={e => setOpencodePassword(e.target.value)}
+              className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm bg-white"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5 min-h-[1.75rem]">
+            {opencodeModels.map(tag => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 bg-[var(--primary)]/10 text-[var(--primary)] text-xs font-medium rounded-full pl-2.5 pr-1.5 py-1"
+              >
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => removeOpencodeTag(tag)}
+                  className="hover:bg-[var(--primary)]/20 rounded-full p-0.5"
+                  aria-label={`Remove ${tag}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <input
+            type="text"
+            placeholder="Tag a model and press Enter — e.g. ollama/qwen3.5"
+            value={opencodeTagInput}
+            onChange={e => setOpencodeTagInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault()
+                addOpencodeTags(opencodeTagInput)
+              }
+            }}
+            onBlur={() => opencodeTagInput && addOpencodeTags(opencodeTagInput)}
+            className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={fetchOpencodeModels}
+              disabled={fetchingModels}
+              className="px-3 py-1.5 border border-[var(--border)] rounded-lg text-xs font-medium hover:bg-[var(--bg-page)] disabled:opacity-50"
+            >
+              {fetchingModels ? "Fetching…" : "Fetch models"}
+            </button>
+            <button
+              type="button"
+              onClick={handleClearOpencodePassword}
+              disabled={!keyStatus?.opencode_password}
+              className="px-3 py-1.5 border border-[var(--border)] rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-40"
+            >
+              Clear password
+            </button>
+          </div>
+          <p className="text-xs text-[var(--text-primary)]/50">
+            OpenCode does not download models. Run <span className="font-mono">opencode serve</span>, connect it to a local engine such as Ollama, then tag a model as <span className="font-mono">provider/model</span> (the same id <span className="font-mono">GET /api/model</span> returns). Fetch models uses the saved URL and password. Pointing this app at <span className="font-mono">session.prompt</span> is not supported.
+          </p>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border)]">
@@ -2613,6 +2800,14 @@ function AiAssistantSection() {
               return (
                 <option key={value} value={value}>
                   Ollama (Local) — {m}
+                </option>
+              )
+            })}
+            {opencodeModels.map(m => {
+              const value = `opencode/${m}`
+              return (
+                <option key={value} value={value}>
+                  OpenCode (Local) — {m}
                 </option>
               )
             })}

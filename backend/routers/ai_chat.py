@@ -55,10 +55,15 @@ from services.ai_providers import (
     PROVIDERS,
     configured_providers,
     mask_key,
+    opencode_base_url,
+    opencode_password,
+    opencode_username,
     resolve_api_key,
     resolve_cheap_tier,
     validate_model,
 )
+from services.opencode_llm import OpenCodeError, complete as opencode_complete, list_chat_models
+from services.ssrf import public_url_error
 from .common import AdminUserDep, CurrentUserDep, SessionDep
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -250,6 +255,47 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+async def _complete(
+    *,
+    model: str,
+    api_key,
+    api_base,
+    opencode_username: str | None = None,
+    **kwargs,
+):
+    """One entry for every pipeline stage.
+
+    Ollama is rewritten to LiteLLM's ``ollama_chat/`` prefix plus ``api_base``.
+    OpenCode does not go through LiteLLM: ``opencode serve`` has no chat
+    completions API, so the call is a stateless generate/text request.
+    ``max_tokens`` stays on the LiteLLM kwargs so the four stages keep the
+    unique (stream, max_tokens) signatures the tests tell apart.
+    """
+    if model.startswith("opencode/"):
+        try:
+            return await opencode_complete(
+                model=model,
+                base_url=api_base or "",
+                username=opencode_username or "opencode",
+                password=api_key,
+                messages=kwargs["messages"],
+                tools=kwargs.get("tools"),
+                stream=bool(kwargs.get("stream")),
+            )
+        except OpenCodeError:
+            raise
+    extra: dict = {}
+    if model.startswith("anthropic/"):
+        extra["thinking"] = {"type": "disabled"}
+    call_model = model
+    if model.startswith("ollama/"):
+        # litellm needs ollama_chat/ for tool-calling + streaming. The stored
+        # model id stays ollama/<tag> everywhere else.
+        call_model = "ollama_chat/" + model[len("ollama/"):]
+        extra["api_base"] = api_base
+    return await litellm.acompletion(model=call_model, api_key=api_key, **kwargs, **extra)
+
+
 async def run_tool_loop(
     messages: list[dict],
     tools: list[dict],
@@ -259,6 +305,7 @@ async def run_tool_loop(
     litellm_model: str,
     api_key: str | None,
     api_base: str | None,
+    opencode_username: str | None = None,
     max_steps: int = MAX_STEPS,
     yield_tokens: bool = True,
 ):
@@ -286,26 +333,15 @@ async def run_tool_loop(
         # text, so an unmodified call risks truncating the answer.
         # Disable it explicitly to keep today's plain-text behavior;
         # other providers don't accept the kwarg at all.
-        extra: dict = {}
-        if litellm_model.startswith("anthropic/"):
-            extra["thinking"] = {"type": "disabled"}
-        # litellm needs the "ollama_chat/" prefix (not "ollama/") for
-        # OpenAI-style chat + tool-calling + streaming, and api_base
-        # to reach the tenant's own server instead of localhost.
-        # litellm_model stays "ollama/<tag>" everywhere else (display,
-        # persisted AiChatMessage.model) -- only this call is translated.
-        call_model = litellm_model
-        if litellm_model.startswith("ollama/"):
-            call_model = "ollama_chat/" + litellm_model[len("ollama/"):]
-            extra["api_base"] = api_base
-        response = await litellm.acompletion(
-            model=call_model,
+        response = await _complete(
+            model=litellm_model,
             api_key=api_key,
+            api_base=api_base,
+            opencode_username=opencode_username,
             max_tokens=2048,
             messages=messages,
             tools=tools,
             stream=True,
-            **extra,
         )
         # Accumulate this round's text + tool calls from the chunk stream.
         round_text_parts: list[str] = []
@@ -387,7 +423,8 @@ def _build_triage_prompt(agents: dict[str, AgentDef]) -> str:
 
 async def _run_triage(
     session, user, agents: dict[str, AgentDef], history_tail: list[dict],
-    *, litellm_model: str, api_key, api_base, user_message: str,
+    *, litellm_model: str, api_key, api_base, opencode_username: str | None = None,
+    user_message: str,
 ) -> str:
     """Cheap-tier, non-streaming classification call. Never raises — any
     failure (network, malformed/unparseable response, unknown key) falls
@@ -397,19 +434,14 @@ async def _run_triage(
         cheap_model, cheap_key, cheap_base = resolve_cheap_tier(
             session, user.tenant_id, litellm_model, api_key, api_base,
         )
-        extra: dict = {}
-        if cheap_model.startswith("anthropic/"):
-            extra["thinking"] = {"type": "disabled"}
-        call_model = cheap_model
-        if cheap_model.startswith("ollama/"):
-            call_model = "ollama_chat/" + cheap_model[len("ollama/"):]
-            extra["api_base"] = cheap_base
         # max_tokens=30 must stay unique across the pipeline's four LLM
         # calls (triage 30 / reviewer 1500 / specialist 2048 / drafting
         # 4096) — the test fakes tell the calls apart by (stream, max_tokens).
-        response = await litellm.acompletion(
-            model=call_model,
+        response = await _complete(
+            model=cheap_model,
             api_key=cheap_key,
+            api_base=cheap_base,
+            opencode_username=opencode_username,
             max_tokens=30,
             temperature=0,
             stream=False,
@@ -418,7 +450,6 @@ async def _run_triage(
                 *history_tail,
                 {"role": "user", "content": user_message},
             ],
-            **extra,
         )
         raw = (response.choices[0].message.content or "").strip().lower()
     except Exception:
@@ -445,7 +476,7 @@ _REVIEWER_PROMPT = (
 
 async def _run_reviewer(
     session, user,
-    *, litellm_model: str, api_key, api_base,
+    *, litellm_model: str, api_key, api_base, opencode_username: str | None = None,
     user_message: str, specialist_text: str, tool_results: list[dict],
 ) -> str:
     """Silent verify-and-correct pass between the specialist and drafting
@@ -462,21 +493,16 @@ async def _run_reviewer(
         cheap_model, cheap_key, cheap_base = resolve_cheap_tier(
             session, user.tenant_id, litellm_model, api_key, api_base,
         )
-        extra: dict = {}
-        if cheap_model.startswith("anthropic/"):
-            extra["thinking"] = {"type": "disabled"}
-        call_model = cheap_model
-        if cheap_model.startswith("ollama/"):
-            call_model = "ollama_chat/" + cheap_model[len("ollama/"):]
-            extra["api_base"] = cheap_base
         payload = {
             "question": user_message,
             "specialist_analysis": specialist_text,
             "supporting_data": tool_results,
         }
-        response = await litellm.acompletion(
-            model=call_model,
+        response = await _complete(
+            model=cheap_model,
             api_key=cheap_key,
+            api_base=cheap_base,
+            opencode_username=opencode_username,
             max_tokens=1500,
             temperature=0,
             stream=False,
@@ -484,7 +510,6 @@ async def _run_reviewer(
                 {"role": "system", "content": _REVIEWER_PROMPT},
                 {"role": "user", "content": json.dumps(_json_safe(payload))},
             ],
-            **extra,
         )
         reviewed = (response.choices[0].message.content or "").strip()
         return reviewed or specialist_text
@@ -515,7 +540,7 @@ def _build_drafting_prompt(company_name: str) -> str:
 
 async def _run_drafting(
     session, user, company_name: str,
-    *, litellm_model: str, api_key, api_base,
+    *, litellm_model: str, api_key, api_base, opencode_username: str | None = None,
     specialist_text: str, tool_results: list[dict],
 ):
     """Streaming, cheap-tier, no-tools formatting pass over the specialist's
@@ -533,13 +558,6 @@ async def _run_drafting(
     cheap_model, cheap_key, cheap_base = resolve_cheap_tier(
         session, user.tenant_id, litellm_model, api_key, api_base,
     )
-    extra: dict = {}
-    if cheap_model.startswith("anthropic/"):
-        extra["thinking"] = {"type": "disabled"}
-    call_model = cheap_model
-    if cheap_model.startswith("ollama/"):
-        call_model = "ollama_chat/" + cheap_model[len("ollama/"):]
-        extra["api_base"] = cheap_base
 
     payload = {"specialist_analysis": specialist_text, "supporting_data": tool_results}
     messages = [
@@ -549,13 +567,14 @@ async def _run_drafting(
 
     got_any = False
     try:
-        response = await litellm.acompletion(
-            model=call_model,
+        response = await _complete(
+            model=cheap_model,
             api_key=cheap_key,
+            api_base=cheap_base,
+            opencode_username=opencode_username,
             max_tokens=4096,
             messages=messages,
             stream=True,
-            **extra,
         )
         async for chunk in response:
             delta = chunk.choices[0].delta
@@ -623,6 +642,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
     chat_session.updated_at = datetime.utcnow()
     session.add(chat_session)
     session.commit()
+    local_user = opencode_username(session, user.tenant_id)
 
     async def stream():
         loop_text = ""
@@ -632,6 +652,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
             agent_key = await _run_triage(
                 session, user, agents, history_tail,
                 litellm_model=litellm_model, api_key=api_key, api_base=api_base,
+                opencode_username=local_user,
                 user_message=body.message,
             )
             agent = agents.get(agent_key) or AGENTS[FALLBACK_AGENT_KEY]
@@ -649,6 +670,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
                 messages, agent_tools, tool_labels(),
                 lambda name, tool_input: execute_tool(name, tool_input, session, user),
                 litellm_model=litellm_model, api_key=api_key, api_base=api_base,
+                opencode_username=local_user,
                 yield_tokens=False,
             ):
                 if ev["type"] == "_loop_result":
@@ -665,6 +687,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
                 loop_text = await _run_reviewer(
                     session, user,
                     litellm_model=litellm_model, api_key=api_key, api_base=api_base,
+                    opencode_username=local_user,
                     user_message=body.message,
                     specialist_text=loop_text, tool_results=tool_results,
                 )
@@ -675,6 +698,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
                 async for ev in _run_drafting(
                     session, user, company_name,
                     litellm_model=litellm_model, api_key=api_key, api_base=api_base,
+                    opencode_username=local_user,
                     specialist_text=loop_text, tool_results=tool_results,
                 ):
                     drafted_parts.append(ev["text"])
@@ -734,13 +758,41 @@ def list_models(session: SessionDep, user: CurrentUserDep):
     return {"providers": providers, "default_model": default}
 
 
+@router.get("/opencode/models")
+def list_opencode_models(session: SessionDep, user: AdminUserDep):
+    """Chat model ids from the tenant's saved OpenCode server.
+
+    Uses the stored URL and password (already SSRF-checked on save) and
+    checks the URL again before the request. Does not accept a client-supplied
+    URL, so an unsaved form value cannot be fetched.
+    """
+    _require_ai_module(session, user)
+    base = opencode_base_url(session, user.tenant_id)
+    err = public_url_error(base, allow_loopback=True)
+    if err:
+        raise HTTPException(400, err)
+    try:
+        models = list_chat_models(
+            base_url=base,
+            username=opencode_username(session, user.tenant_id),
+            password=opencode_password(session, user.tenant_id),
+        )
+    except OpenCodeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"models": models}
+
+
 @router.get("/key-status")
 def key_status(session: SessionDep, user: AdminUserDep):
     # Ollama has no secret key to mask (self-hosted, gated by tagged models
     # instead) -- ai_ollama_base_url/ai_ollama_models aren't secrets, so the
     # frontend reads its configuration state straight off GET /api/settings.
-    return {
+    # OpenCode's password is optional and is not a PROVIDERS settings_key, so
+    # it is masked here on its own rather than via resolve_api_key.
+    status = {
         provider: mask_key(resolve_api_key(session, user.tenant_id, provider))
         for provider, cfg in PROVIDERS.items()
         if cfg["settings_key"]
     }
+    status["opencode_password"] = mask_key(opencode_password(session, user.tenant_id))
+    return status
