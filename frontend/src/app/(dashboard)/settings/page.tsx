@@ -2631,11 +2631,11 @@ function AiAssistantSection() {
           />
           {activeProvider.id === "xai" && (
             <p className="text-xs text-[var(--text-primary)]/50">
-              xAI / Cursor Grok key from{" "}
+              Inference key from the API Keys page at{" "}
               <a href="https://console.x.ai/" target="_blank" rel="noreferrer" className="text-[var(--primary)] hover:underline">
                 console.x.ai
               </a>
-              . Unlocks grok-4.5 and related models in the chat picker.
+              . A Management key or Cursor&apos;s in-app Grok does not authorize this call.
             </p>
           )}
         </div>

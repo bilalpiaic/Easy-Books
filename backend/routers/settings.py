@@ -281,6 +281,11 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
         session.add(tenant)
 
     for key, value in updates.items():
+        if key in AI_SECRET_SETTINGS_KEYS and isinstance(value, str):
+            from services.ai_providers import normalize_api_key
+            # Blank / quote-wrapped / "Bearer …" pastes must not be stored as
+            # a configured key. Encryption still runs on whatever remains.
+            value = normalize_api_key(value) or ""
         if key in SECRET_SETTINGS_KEYS:
             from services.crypto_secrets import seal_setting
             value = seal_setting(value)

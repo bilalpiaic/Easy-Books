@@ -299,7 +299,7 @@ export default function AiModelKeyPanel({
                     </div>
                     {activeProvider.id === "xai" && (
                       <p className="text-[11px] text-[var(--text-primary)]/50">
-                        Get a key from{" "}
+                        Paste an inference key from the API Keys page at{" "}
                         <a
                           href="https://console.x.ai/"
                           target="_blank"
@@ -308,7 +308,7 @@ export default function AiModelKeyPanel({
                         >
                           console.x.ai
                         </a>
-                        . Enables Cursor Grok models (grok-4.5, etc.).
+                        . A Management key or Cursor&apos;s in-app Grok does not authorize this call.
                       </p>
                     )}
                   </div>
