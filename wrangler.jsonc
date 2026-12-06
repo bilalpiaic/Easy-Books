@@ -1,0 +1,17 @@
+{
+  "name": "easy-books",
+  "main": "frontend/.open-next/worker.js",
+  "upload_source_maps": true,
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "frontend/.open-next/assets",
+    "binding": "ASSETS"
+  },
+  "build": {
+    "command": "npm ci --prefix frontend && npm run build:cloudflare --prefix frontend"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
