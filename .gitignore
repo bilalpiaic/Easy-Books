@@ -21,6 +21,7 @@ frontend/.next/
 frontend/out/
 frontend/.open-next/
 frontend/.wrangler/
+/.wrangler/
 frontend/.dev.vars
 frontend/.env.local
 
