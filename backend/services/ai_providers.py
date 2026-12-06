@@ -6,12 +6,14 @@ env are a dev/demo fallback for those providers), and what the chat
 UI's model dropdown may offer. All key material stays server-side —
 callers that need to show key state use mask_key().
 
-Ollama is a self-hosted provider, not a cloud one: no secret key, and no
-fixed model catalog — a tenant tags whichever local models they've pulled
-(GET /api/tags on their own Ollama server) via Settings -> AI, stored as a
-comma-separated `ai_ollama_models` string. `PROVIDERS["ollama"]["models"]`
-is deliberately empty; ollama_models()/ollama_base_url() resolve the
-tenant-specific list instead."""
+Ollama and OpenCode are self-hosted providers, not cloud ones: no fixed
+model catalog. Ollama tags are locally pulled model names
+(`ai_ollama_models`). OpenCode tags are `provider/model` ids from the
+tenant's `opencode serve` (`ai_opencode_models`). Both catalogs on
+`PROVIDERS` are empty; the `*_models()` / `*_base_url()` helpers resolve
+the tenant settings. OpenCode's optional HTTP Basic password is write-only
+and is NOT `settings_key` — a missing password must still list the provider.
+Chat reaches OpenCode via services/opencode_llm.py (generate/text), not LiteLLM."""
 import os
 from typing import Optional
 
@@ -69,6 +71,15 @@ PROVIDERS: dict[str, dict] = {
         "env_fallback": None,
         "models": [],           # dynamic per tenant; see ollama_models()
     },
+    # OpenCode (`opencode serve`) is a local model gateway. Password is
+    # optional HTTP Basic and lives outside settings_key so configured_providers
+    # does not require one. See opencode_password().
+    "opencode": {
+        "label": "OpenCode (Local)",
+        "settings_key": None,
+        "env_fallback": None,
+        "models": [],           # dynamic per tenant; see opencode_models()
+    },
 }
 
 DEFAULT_MODEL = "anthropic/claude-sonnet-5"
@@ -76,6 +87,13 @@ DEFAULT_MODEL = "anthropic/claude-sonnet-5"
 OLLAMA_BASE_URL_SETTING = "ai_ollama_base_url"
 OLLAMA_MODELS_SETTING = "ai_ollama_models"
 OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434"
+
+OPENCODE_BASE_URL_SETTING = "ai_opencode_base_url"
+OPENCODE_MODELS_SETTING = "ai_opencode_models"
+OPENCODE_USERNAME_SETTING = "ai_opencode_username"
+OPENCODE_PASSWORD_SETTING = "ai_opencode_password"
+OPENCODE_DEFAULT_BASE_URL = "http://127.0.0.1:4096"
+OPENCODE_DEFAULT_USERNAME = "opencode"
 
 # Settings keys that must never leave the server unredacted.
 AI_SECRET_SETTINGS_KEYS = frozenset(
@@ -144,10 +162,8 @@ def resolve_api_key(session: Session, tenant_id: int, provider: str) -> Optional
     return None
 
 
-def ollama_models(session: Session, tenant_id: int) -> list[str]:
-    """Tenant-tagged local model names (Settings -> AI), comma-separated in
-    storage. Order preserved, duplicates dropped, blanks filtered."""
-    raw = _setting(session, tenant_id, OLLAMA_MODELS_SETTING) or ""
+def _csv_tags(raw: str) -> list[str]:
+    """Order preserved, duplicates dropped, blanks filtered."""
     seen: dict[str, None] = {}
     for tag in raw.split(","):
         tag = tag.strip()
@@ -156,24 +172,83 @@ def ollama_models(session: Session, tenant_id: int) -> list[str]:
     return list(seen)
 
 
+def ollama_models(session: Session, tenant_id: int) -> list[str]:
+    """Tenant-tagged local model names (Settings -> AI), comma-separated in
+    storage. Order preserved, duplicates dropped, blanks filtered."""
+    return _csv_tags(_setting(session, tenant_id, OLLAMA_MODELS_SETTING) or "")
+
+
 def ollama_base_url(session: Session, tenant_id: int) -> str:
     return _setting(session, tenant_id, OLLAMA_BASE_URL_SETTING) or OLLAMA_DEFAULT_BASE_URL
 
 
+def opencode_tag_error(raw: str) -> Optional[str]:
+    """Reject a saved tag that is not ``provider/model`` (both sides non-empty)."""
+    for tag in raw.split(","):
+        tag = tag.strip()
+        if not tag:
+            continue
+        provider, _, model_id = tag.partition("/")
+        if not provider or not model_id:
+            return (
+                "OpenCode model tags must be provider/model, "
+                "for example ollama/qwen3.5"
+            )
+    return None
+
+
+def opencode_models(session: Session, tenant_id: int) -> list[str]:
+    """Tenant-tagged OpenCode model ids (``provider/model``). Invalid tags
+    are dropped so a bad row cannot be selected."""
+    tags = []
+    for tag in _csv_tags(_setting(session, tenant_id, OPENCODE_MODELS_SETTING) or ""):
+        provider, _, model_id = tag.partition("/")
+        if provider and model_id:
+            tags.append(tag)
+    return tags
+
+
+def opencode_effective_base_url(value: Optional[str]) -> str:
+    """Blank and a trailing slash use the same server as the default."""
+    return (value or "").strip().rstrip("/") or OPENCODE_DEFAULT_BASE_URL
+
+
+def opencode_effective_username(value: Optional[str]) -> str:
+    return (value or "").strip() or OPENCODE_DEFAULT_USERNAME
+
+
+def opencode_base_url(session: Session, tenant_id: int) -> str:
+    return opencode_effective_base_url(_setting(session, tenant_id, OPENCODE_BASE_URL_SETTING))
+
+
+def opencode_username(session: Session, tenant_id: int) -> str:
+    return opencode_effective_username(_setting(session, tenant_id, OPENCODE_USERNAME_SETTING))
+
+
+def opencode_password(session: Session, tenant_id: int) -> Optional[str]:
+    """Optional HTTP Basic password. None when unset — the provider still works."""
+    return _setting(session, tenant_id, OPENCODE_PASSWORD_SETTING) or None
+
+
 def configured_providers(session: Session, tenant_id: int) -> list[dict]:
     """Providers ready to use — the /api/ai/models payload. Cloud providers
-    need a resolvable key; Ollama needs at least one tagged model."""
+    need a resolvable key; Ollama and OpenCode need at least one tagged model.
+    OpenCode does not need its optional password."""
     default_model = _setting(session, tenant_id, "ai_default_model") or DEFAULT_MODEL
     out = []
+    local_tags = {
+        "ollama": ollama_models,
+        "opencode": opencode_models,
+    }
     for provider, cfg in PROVIDERS.items():
-        if provider == "ollama":
-            tags = ollama_models(session, tenant_id)
+        if provider in local_tags:
+            tags = local_tags[provider](session, tenant_id)
             if not tags:
                 continue
             out.append({
                 "provider": provider,
                 "label": cfg["label"],
-                "models": [f"ollama/{m}" for m in tags],
+                "models": [f"{provider}/{m}" for m in tags],
             })
             continue
         if resolve_api_key(session, tenant_id, provider) is None:
@@ -197,9 +272,9 @@ def configured_providers(session: Session, tenant_id: int) -> list[dict]:
 def validate_model(session: Session, tenant_id: int, model: str) -> tuple[str, Optional[str], Optional[str]]:
     """Return (litellm_model_string, api_key, api_base) or raise ValueError.
 
-    api_key is None for Ollama (no cloud credential); api_base is None for
-    every provider except Ollama (which needs it to reach the tenant's own
-    server instead of a public API endpoint)."""
+    api_key is None for Ollama. For OpenCode it is the optional HTTP Basic
+    password (None when unset). api_base is the tenant server URL for Ollama
+    and OpenCode, and None for cloud providers."""
     if "/" not in model:
         raise ValueError(f"Unknown model: {model!r}")
     provider, _, model_id = model.partition("/")
@@ -210,6 +285,10 @@ def validate_model(session: Session, tenant_id: int, model: str) -> tuple[str, O
         if model_id not in ollama_models(session, tenant_id):
             raise ValueError(f"Unknown model: {model!r}")
         return model, None, ollama_base_url(session, tenant_id)
+    if provider == "opencode":
+        if model_id not in opencode_models(session, tenant_id):
+            raise ValueError(f"Unknown model: {model!r}")
+        return model, opencode_password(session, tenant_id), opencode_base_url(session, tenant_id)
     if model_id not in cfg["models"]:
         raise ValueError(f"Unknown model: {model!r}")
     key = resolve_api_key(session, tenant_id, provider)
@@ -221,8 +300,8 @@ def validate_model(session: Session, tenant_id: int, model: str) -> tuple[str, O
 # Cheap/fast model per provider — used by the AI chat pipeline's triage
 # (routing) and drafting (formatting) stages so only the specialist stage's
 # actual analysis pays for the (possibly much pricier) model the user
-# selected. No entry for ollama: self-hosted has no cost-tiering concept, so
-# those stages just fall through to whatever model the user picked.
+# selected. No entry for ollama or opencode: self-hosted has no cost-tiering
+# concept, so those stages just fall through to whatever model the user picked.
 CHEAP_TIER: dict[str, str] = {
     "anthropic": "claude-haiku-4-5",
     "openai": "gpt-4o-mini",
@@ -238,7 +317,7 @@ def resolve_cheap_tier(
 ) -> tuple[str, Optional[str], Optional[str]]:
     """Cheap-tier (model, key, base) for the same provider as `litellm_model`,
     falling back to the exact triple passed in if there's no cheap-tier entry
-    for that provider (ollama) or the mapped model is no longer valid (e.g.
+    for that provider (ollama, opencode) or the mapped model is no longer valid (e.g.
     removed from PROVIDERS) — never raises, always returns something usable.
     """
     provider = litellm_model.partition("/")[0]

@@ -318,7 +318,7 @@ export default function AiModelKeyPanel({
                     className="inline-block text-xs text-[var(--primary)] hover:underline"
                     onClick={onClose}
                   >
-                    More AI settings (Ollama, rate limit) →
+                    More AI settings (Ollama, OpenCode, rate limit) →
                   </Link>
                 </div>
               )}

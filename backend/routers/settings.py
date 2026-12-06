@@ -24,7 +24,13 @@ SECRET_SETTINGS_KEYS = AI_SECRET_SETTINGS_KEYS | WA_SECRET_SETTINGS_KEYS | {
     "uk_mtd_client_secret",
     "my_invois_client_secret",
     "pra_api_token",
+    # OpenCode HTTP Basic password. Not a PROVIDERS settings_key: the
+    # provider is selected by tagged models, and the password is optional.
+    "ai_opencode_password",
 }
+
+# Tenant URLs that may point at a loopback model server.
+_LOOPBACK_URL_SETTINGS = frozenset({"ai_ollama_base_url", "ai_opencode_base_url"})
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -155,6 +161,11 @@ class SettingsUpdate(BaseModel):
     # Ollama (self-hosted, #163 follow-up) -- not a secret, no redaction needed
     ai_ollama_base_url: Optional[str] = None
     ai_ollama_models: Optional[str] = None  # comma-separated tags
+    # OpenCode (self-hosted gateway). Password is write-only; URL/username/tags round-trip.
+    ai_opencode_base_url: Optional[str] = None
+    ai_opencode_models: Optional[str] = None  # comma-separated provider/model tags
+    ai_opencode_username: Optional[str] = None
+    ai_opencode_password: Optional[str] = None
     # WhatsApp Business API — Meta Cloud (#237); token is write-only
     wa_meta_access_token: Optional[str] = None
     wa_meta_phone_number_id: Optional[str] = None
@@ -190,6 +201,10 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
     # rest of this endpoint is accountant+.
     if any(k in SECRET_SETTINGS_KEYS for k in updates) and user.role not in ("admin", "owner"):
         raise HTTPException(403, "Only admin or owner can set integration API credentials")
+    # The OpenCode URL and username decide where the write-only password is
+    # sent. Accountants must not retarget that destination.
+    if any(k in updates for k in ("ai_opencode_base_url", "ai_opencode_username")) and user.role not in ("admin", "owner"):
+        raise HTTPException(403, "Only admin or owner can configure the OpenCode server")
 
     # Some settings also live on the Tenant model (not just the KV table)
     tenant = session.get(Tenant, user.tenant_id)
@@ -229,6 +244,37 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
         if updates["app_language"] not in ("en", "ur", "zh"):
             raise HTTPException(400, "app_language must be 'en', 'ur', or 'zh'")
 
+    if "ai_opencode_models" in updates and updates["ai_opencode_models"]:
+        from services.ai_providers import opencode_tag_error
+        err = opencode_tag_error(updates["ai_opencode_models"])
+        if err:
+            raise HTTPException(400, err)
+
+    # A new host or username must not inherit the previous HTTP Basic password.
+    # Compare the effective destination: an unset URL already means
+    # http://127.0.0.1:4096, and a blank username already means "opencode".
+    # The caller re-sends the password in the same PATCH when it should stick.
+    if "ai_opencode_password" not in updates and any(
+        k in updates for k in ("ai_opencode_base_url", "ai_opencode_username")
+    ):
+        from services.ai_providers import opencode_effective_base_url, opencode_effective_username
+        normalizer = {
+            "ai_opencode_base_url": opencode_effective_base_url,
+            "ai_opencode_username": opencode_effective_username,
+        }
+        destination_changed = False
+        for key, normalize in normalizer.items():
+            if key not in updates:
+                continue
+            row = session.exec(
+                select(Settings).where(Settings.tenant_id == user.tenant_id, Settings.key == key)
+            ).first()
+            current = row.value if row and row.value else ""
+            if normalize(updates[key]) != normalize(current):
+                destination_changed = True
+        if destination_changed:
+            updates["ai_opencode_password"] = ""
+
     # Keep Tenant.base_currency in sync with the "currency" KV setting
     if "currency" in updates and tenant:
         tenant.base_currency = updates["currency"]
@@ -243,9 +289,9 @@ def update_settings(session: SessionDep, user: WriteUserDep, body: SettingsUpdat
         if key in SECRET_SETTINGS_KEYS:
             from services.crypto_secrets import seal_setting
             value = seal_setting(value)
-        if key in ("ai_ollama_base_url", "peppol_ap_url", "marketplace_catalog_url") and value:
+        if key in (*_LOOPBACK_URL_SETTINGS, "peppol_ap_url", "marketplace_catalog_url") and value:
             from services.ssrf import public_url_error
-            err = public_url_error(value, allow_loopback=(key == "ai_ollama_base_url"))
+            err = public_url_error(value, allow_loopback=(key in _LOOPBACK_URL_SETTINGS))
             if err:
                 raise HTTPException(400, err)
         row = session.exec(
