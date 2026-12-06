@@ -178,10 +178,10 @@ def test_opencode_models_are_provider_tags_and_password_is_optional(client, monk
         with pytest.raises(ValueError):
             validate_model(s, tid, "opencode/qwen3.5")  # tag has no provider slash, dropped
 
-    _set_key(tid, "ai_opencode_password", "oc-secret-pw")
+    _set_key(tid, "ai_opencode_password", "password123")
     with Session(_db.engine) as s:
         _, key, _ = validate_model(s, tid, "opencode/ollama/qwen3.5")
-        assert key == "oc-secret-pw"
+        assert key == "password123"
 
 
 def test_opencode_settings_redact_password_and_reject_bad_tags(client, monkeypatch):
@@ -198,21 +198,24 @@ def test_opencode_settings_redact_password_and_reject_bad_tags(client, monkeypat
 
     ok = client.patch("/api/settings", headers=auth, json={
         "ai_opencode_base_url": "http://127.0.0.1:4096",
-        "ai_opencode_username": "mill",
-        "ai_opencode_password": "oc-secret-tail99",
+        "ai_opencode_username": "local-user",
         "ai_opencode_models": "ollama/qwen3.5",
         "ai_default_model": "opencode/ollama/qwen3.5",
     })
     assert ok.status_code == 200, ok.text
+    saved_pw = client.patch("/api/settings", headers=auth, json={
+        "ai_opencode_password": "password1234",
+    })
+    assert saved_pw.status_code == 200, saved_pw.text
     settings = client.get("/api/settings", headers=auth).json()
     assert "ai_opencode_password" not in settings
-    assert "oc-secret" not in str(settings)
+    assert "password1234" not in str(settings)
     assert settings["ai_opencode_base_url"] == "http://127.0.0.1:4096"
-    assert settings["ai_opencode_username"] == "mill"
+    assert settings["ai_opencode_username"] == "local-user"
     assert settings["ai_opencode_models"] == "ollama/qwen3.5"
 
     status = client.get("/api/ai/key-status", headers=auth).json()
-    assert status["opencode_password"] == "••••il99"
+    assert status["opencode_password"] == "••••1234"
     data = client.get("/api/ai/models", headers=auth).json()
     oc = next(p for p in data["providers"] if p["provider"] == "opencode")
     assert oc["models"] == ["opencode/ollama/qwen3.5"]
@@ -225,9 +228,9 @@ def test_opencode_model_fetch_uses_saved_server(client, monkeypatch):
     _install_ai(client, auth)
     client.patch("/api/settings", headers=auth, json={
         "ai_opencode_base_url": "http://127.0.0.1:4096",
-        "ai_opencode_username": "mill",
-        "ai_opencode_password": "pw-1234abcd",
+        "ai_opencode_username": "local-user",
     })
+    client.patch("/api/settings", headers=auth, json={"ai_opencode_password": "password123"})
     seen = {}
 
     def fake_list(**kwargs):
@@ -239,8 +242,8 @@ def test_opencode_model_fetch_uses_saved_server(client, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["models"] == ["ollama/qwen3.5"]
     assert seen["base_url"] == "http://127.0.0.1:4096"
-    assert seen["username"] == "mill"
-    assert seen["password"] == "pw-1234abcd"
+    assert seen["username"] == "local-user"
+    assert seen["password"] == "password123"
 
     from services.opencode_llm import OpenCodeError
     monkeypatch.setattr(

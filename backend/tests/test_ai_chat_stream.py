@@ -325,9 +325,9 @@ def test_opencode_tool_shim_runs_books_tool_not_a_session(client: TestClient, mo
     client.patch("/api/settings", headers=auth, json={
         "ai_opencode_models": "ollama/qwen3.5",
         "ai_opencode_base_url": "http://127.0.0.1:4096",
-        "ai_opencode_username": "mill",
-        "ai_opencode_password": "oc-password-xyz",
+        "ai_opencode_username": "local-user",
     })
+    client.patch("/api/settings", headers=auth, json={"ai_opencode_password": "password123"})
     sid = _new_session(client, auth)
 
     prompts = []
@@ -335,8 +335,8 @@ def test_opencode_tool_shim_runs_books_tool_not_a_session(client: TestClient, mo
     async def fake_generate_text(*, base_url, username, password, model, prompt, timeout=60):
         prompts.append(prompt)
         assert base_url == "http://127.0.0.1:4096"
-        assert username == "mill"
-        assert password == "oc-password-xyz"
+        assert username == "local-user"
+        assert password == "password123"
         assert model == "opencode/ollama/qwen3.5"
         assert "/api/session" not in prompt
         if "You are a routing classifier" in prompt:

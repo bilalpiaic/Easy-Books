@@ -75,8 +75,8 @@ def test_generate_text_posts_stateless_endpoint(monkeypatch):
     monkeypatch.setattr("services.opencode_llm.httpx.AsyncClient", FakeClient)
     text = asyncio.run(generate_text(
         base_url="http://127.0.0.1:4096/",
-        username="mill",
-        password="secret",
+        username="local-user",
+        password="password123",
         model="opencode/ollama/qwen3.5",
         prompt="hi",
     ))
@@ -85,7 +85,7 @@ def test_generate_text_posts_stateless_endpoint(monkeypatch):
     assert url == "http://127.0.0.1:4096/api/experimental/generate/text"
     assert "session" not in url
     assert kwargs["json"]["model"] == {"providerID": "ollama", "id": "qwen3.5"}
-    assert kwargs["auth"] == ("mill", "secret")
+    assert kwargs["auth"] == ("local-user", "password123")
 
 
 def test_generate_text_omits_auth_without_password(monkeypatch):
