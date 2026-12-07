@@ -127,6 +127,46 @@ def test_chunked_body_capped_without_content_length(monkeypatch):
     assert err.status_code == 413
 
 
+def test_content_length_plus_chunked_rejected(client: TestClient, monkeypatch):
+    """Small CL + Transfer-Encoding: chunked must not smuggle a large body."""
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", "1048576")
+    # httpx/TestClient normally sets Content-Length; force both headers via
+    # the ASGI middleware path by posting through the app with spoofed headers.
+    import asyncio
+    from starlette.requests import Request
+    from services.request_hardening import RequestHardeningMiddleware
+
+    async def receive():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/auth/forgot-password",
+        "raw_path": b"/api/auth/forgot-password",
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"content-length", b"2"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+        "client": ("127.0.0.1", 123),
+        "server": ("test", 80),
+    }
+    request = Request(scope, receive)
+    mw = RequestHardeningMiddleware(app=None)  # type: ignore[arg-type]
+
+    async def call_next(_req):
+        raise AssertionError("must not proceed on ambiguous framing")
+
+    resp = asyncio.run(mw.dispatch(request, call_next))
+    assert resp.status_code == 400
+    assert "Ambiguous" in resp.body.decode()
+
+
 def test_page_size_cap(client: TestClient, monkeypatch):
     monkeypatch.setenv("MAX_PAGE_SIZE", "10")
     auth = _signup(client, "page@t.com")

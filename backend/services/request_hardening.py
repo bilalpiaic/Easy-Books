@@ -159,6 +159,23 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
 
         ceiling = _ceiling_for(path)
         cl = request.headers.get("content-length")
+        te = (request.headers.get("transfer-encoding") or "").lower()
+        te_chunked = "chunked" in te
+
+        # RFC 7230: CL + TE together is ambiguous; TE wins in many stacks
+        # (uvicorn/h11). Reject so a small CL cannot smuggle a large chunked body.
+        if cl is not None and te_chunked:
+            security_event(
+                "ambiguous_body_framing",
+                path=path,
+                content_length=cl,
+                transfer_encoding=te[:80],
+            )
+            return JSONResponse(
+                {"detail": "Ambiguous body framing (Content-Length with Transfer-Encoding)."},
+                status_code=400,
+            )
+
         if cl is not None:
             try:
                 size = int(cl)
@@ -177,15 +194,13 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
                     {"detail": f"Request body too large (max {ceiling} bytes)."},
                     status_code=413,
                 )
+            # Trusted CL under the ceiling, no TE — pass through without buffering.
             return await call_next(request)
 
         # No Content-Length (chunked / missing). Stream-read with a hard cap so
         # Transfer-Encoding: chunked cannot bypass the advertised body limit.
         if request.method.upper() in _BODY_METHODS and ceiling > 0:
-            te = (request.headers.get("transfer-encoding") or "").lower()
-            # Always stream-cap body methods without CL — covers chunked and
-            # clients that omit both headers.
-            if te or request.headers.get("content-type"):
+            if te_chunked or te or request.headers.get("content-type"):
                 body, err = await _read_body_capped(request, ceiling)
                 if err is not None:
                     return err
