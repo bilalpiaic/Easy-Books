@@ -529,6 +529,67 @@ def test_h1_create_invoice_confirm_path(client: TestClient):
     session.close()
 
 
+def test_h1_invoice_preview_matches_apply_payload(client: TestClient):
+    """Confirm preview must expose every field/line that will be written."""
+    from services.ai_pending_writes import get_pending
+
+    clear_pending_writes()
+    _signup(client, "acct@aih1e.test", "AI Co E")
+    auth = _login(client, "acct@aih1e.test")
+    client.post("/api/modules/inventory/install", headers=_hdr(auth))
+    cust = client.post("/api/customers", headers=_hdr(auth), json={"name": "Cust"}).json()
+    prod = client.post(
+        "/api/products",
+        headers=_hdr(auth),
+        json={"name": "Widget", "unit": "ea", "sale_price": 12, "product_type": "stock"},
+    )
+    assert prod.status_code in (200, 201), prod.text
+    product_id = prod.json()["id"]
+    session, user = _user_session(client, "acct@aih1e.test")
+    # 9 lines so a UI that capped at 8 would hide the last; include product_id + notes.
+    lines = [
+        {"description": f"Line {i}", "qty": i, "rate": 10 + i, "product_id": product_id if i == 9 else None}
+        for i in range(1, 10)
+    ]
+    text, is_error = execute_tool(
+        "create_draft_invoice",
+        {
+            "customer_id": cust["id"],
+            "issue_date": "2026-07-15",
+            "due_date": "2026-08-15",
+            "description": "Header desc",
+            "notes": "Internal note with product",
+            "gst_rate": 5,
+            "lines": lines,
+        },
+        session,
+        user,
+    )
+    data = json.loads(text)
+    assert is_error is False, data
+    preview = data["preview"]
+    pending = get_pending(data["action_id"])
+    assert pending is not None
+    apply_input = pending.tool_input
+
+    for key in ("due_date", "description", "notes", "gst_rate", "issue_date", "customer_id"):
+        assert key in preview, key
+        assert preview[key] == apply_input[key]
+    assert preview["line_count"] == 9
+    assert len(preview["lines"]) == 9
+    assert len(apply_input["lines"]) == 9
+    # Last line carries product_id — must be visible in preview, identical in apply.
+    assert preview["lines"][-1]["product_id"] == product_id
+    assert apply_input["lines"][-1]["product_id"] == product_id
+    assert preview["lines"][-1].get("product_name") == "Widget"
+    # Apply payload must not contain fields absent from preview lines (except
+    # display-only product_name which is preview enrichment only).
+    for i, (p_line, a_line) in enumerate(zip(preview["lines"], apply_input["lines"])):
+        for field in ("description", "qty", "rate", "unit", "product_id"):
+            assert p_line.get(field) == a_line.get(field), (i, field)
+    session.close()
+
+
 # ── H3: ecommerce SSRF ────────────────────────────────────────────────────────
 
 

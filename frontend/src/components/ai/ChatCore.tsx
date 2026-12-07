@@ -369,26 +369,36 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
                     {Object.entries(p.preview).map(([key, value]) => {
                       if (key === "lines" && Array.isArray(value)) {
                         return (
-                          <div key={key} className="space-y-0.5">
+                          <div key={key} className="space-y-0.5 max-h-48 overflow-y-auto">
                             <div className="opacity-60">lines ({value.length})</div>
                             <ul className="pl-3 list-disc space-y-0.5">
-                              {value.slice(0, 8).map((line, idx) => {
+                              {value.map((line, idx) => {
                                 const row = line as Record<string, unknown>
                                 const desc = String(row.description ?? "Line")
                                 const qty = row.qty ?? "?"
                                 const rate = row.rate ?? "?"
+                                const unit = row.unit != null && row.unit !== "" ? ` ${String(row.unit)}` : ""
+                                const productBits = [
+                                  row.product_id != null && row.product_id !== ""
+                                    ? `product #${String(row.product_id)}`
+                                    : null,
+                                  row.product_name != null && row.product_name !== ""
+                                    ? String(row.product_name)
+                                    : null,
+                                ].filter(Boolean)
                                 return (
                                   <li key={idx}>
-                                    {desc} — qty {String(qty)} × {String(rate)}
+                                    {desc} — qty {String(qty)}{unit} × {String(rate)}
+                                    {productBits.length > 0 ? ` (${productBits.join(" · ")})` : ""}
                                   </li>
                                 )
                               })}
-                              {value.length > 8 && (
-                                <li>…and {value.length - 8} more</li>
-                              )}
                             </ul>
                           </div>
                         )
+                      }
+                      if (value === null || value === undefined || value === "") {
+                        return null
                       }
                       if (value !== null && typeof value === "object") {
                         return (

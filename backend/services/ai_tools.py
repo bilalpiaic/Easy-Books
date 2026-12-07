@@ -1270,10 +1270,15 @@ def _apply_create_draft_invoice(session, user, tool_input):
     }
 
 
-def _exec_create_draft_invoice(session, user, tool_input):
-    """Propose invoice creation — mutation waits on UI confirm."""
-    from models import Customer
-    from services.ai_pending_writes import create_pending
+def _canonicalize_draft_invoice_input(session, user, tool_input: dict) -> dict:
+    """Build the exact payload that confirm will apply (and that preview must show).
+
+    Returns either ``{"error": ...}`` or a canonical dict. Preview is derived
+    from this same object so Confirm cannot approve hidden fields/lines.
+    """
+    from datetime import date as DateType
+
+    from models import Customer, Product
 
     customer_id = tool_input.get("customer_id")
     if customer_id is None:
@@ -1281,23 +1286,86 @@ def _exec_create_draft_invoice(session, user, tool_input):
     lines_in = tool_input.get("lines") or []
     if not lines_in:
         return {"error": "at least one line is required"}
+    if len(lines_in) > 100:
+        return {"error": "too many lines (max 100)"}
     cust = session.get(Customer, int(customer_id))
     if not cust or cust.tenant_id != user.tenant_id:
         return {"error": "customer not found"}
-    preview = {
+
+    lines: list[dict] = []
+    for ln in lines_in:
+        if not isinstance(ln, dict):
+            return {"error": "each line must be an object"}
+        product_id = ln.get("product_id")
+        product_name = None
+        if product_id is not None and product_id != "":
+            try:
+                product_id = int(product_id)
+            except (TypeError, ValueError):
+                return {"error": f"invalid product_id: {ln.get('product_id')!r}"}
+            prod = session.get(Product, product_id)
+            if not prod or prod.tenant_id != user.tenant_id:
+                return {"error": f"product not found: {product_id}"}
+            product_name = prod.name
+        else:
+            product_id = None
+        lines.append(
+            {
+                "product_id": product_id,
+                "product_name": product_name,
+                "description": str(ln.get("description") or "Line"),
+                "qty": ln.get("qty", 1),
+                "rate": ln.get("rate", 0),
+                "unit": ln.get("unit"),
+            }
+        )
+
+    return {
         "customer_id": cust.id,
         "customer_name": cust.name,
-        "issue_date": tool_input.get("issue_date"),
-        "line_count": len(lines_in),
-        "lines": lines_in[:20],
+        "issue_date": str(tool_input.get("issue_date") or DateType.today().isoformat()),
+        "due_date": str(tool_input.get("due_date") or ""),
+        "description": tool_input.get("description"),
+        "notes": tool_input.get("notes"),
         "gst_rate": tool_input.get("gst_rate", 0),
+        "line_count": len(lines),
+        "lines": lines,
+    }
+
+
+def _exec_create_draft_invoice(session, user, tool_input):
+    """Propose invoice creation — mutation waits on UI confirm."""
+    from services.ai_pending_writes import create_pending
+
+    canonical = _canonicalize_draft_invoice_input(session, user, tool_input)
+    if "error" in canonical:
+        return canonical
+    # Apply path only needs the fields create_invoice consumes; keep product_name
+    # out of tool_input so apply cannot diverge from what was shown.
+    apply_input = {
+        "customer_id": canonical["customer_id"],
+        "issue_date": canonical["issue_date"],
+        "due_date": canonical["due_date"],
+        "description": canonical["description"],
+        "notes": canonical["notes"],
+        "gst_rate": canonical["gst_rate"],
+        "lines": [
+            {
+                "product_id": ln["product_id"],
+                "description": ln["description"],
+                "qty": ln["qty"],
+                "rate": ln["rate"],
+                "unit": ln["unit"],
+            }
+            for ln in canonical["lines"]
+        ],
     }
     return create_pending(
         tenant_id=user.tenant_id,
         user_id=user.id,
         tool_name="create_draft_invoice",
-        tool_input=dict(tool_input),
-        preview=preview,
+        tool_input=apply_input,
+        preview=canonical,
         executor=_apply_create_draft_invoice,
     )
 
