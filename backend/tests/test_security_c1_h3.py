@@ -18,7 +18,7 @@ from services.ai_pending_writes import clear_all as clear_pending_writes
 from services.ai_tools import execute_tool
 from services.pdf import _html_to_pdf
 from services.pdf_url_fetcher import pdf_url_fetcher, sanitize_print_html
-from services.safe_fetch import SafeFetchError, assert_safe_https_url
+from services.safe_fetch import SafeFetchError, assert_safe_https_url, safe_urlopen
 from services.ssrf import public_url_error
 
 
@@ -606,6 +606,44 @@ def test_h3_shopify_errors_do_not_echo_body():
             ShopifyProvider()._get(conn, "/orders.json")
         assert "secret-body" not in str(ei.value)
         assert "HTTP 403" in str(ei.value)
+
+
+def test_h3_safe_fetch_pins_dns_against_rebinding():
+    """Guard IP must be the one dialed — a later private answer must not win."""
+    import socket
+
+    resolutions = {"n": 0}
+
+    def fake_gai(host, port, *args, **kwargs):
+        resolutions["n"] += 1
+        # First answer (the only one our code should use): a public address.
+        if resolutions["n"] == 1:
+            return [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443)),
+            ]
+        # If anything re-resolves, answer with loopback — must not be dialed.
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port or 443)),
+        ]
+
+    dialed: dict = {}
+
+    def fake_create_connection(address, timeout=None, *args, **kwargs):
+        dialed["address"] = address
+        raise OSError("stop after pin check")
+
+    with patch("services.safe_fetch.socket.getaddrinfo", side_effect=fake_gai):
+        with patch(
+            "services.safe_fetch.socket.create_connection",
+            side_effect=fake_create_connection,
+        ):
+            with pytest.raises(SafeFetchError):
+                safe_urlopen("https://evil-rebind.example/api")
+
+    assert dialed["address"][0] == "93.184.216.34"
+    assert dialed["address"][0] != "127.0.0.1"
+    # Single resolve for the connect path (no urllib second lookup).
+    assert resolutions["n"] == 1
 
 
 def test_h3_mock_store_still_connects(client: TestClient):

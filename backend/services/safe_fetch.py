@@ -1,19 +1,20 @@
 """Safe outbound HTTP for tenant-controlled URLs (ecommerce SSRF hardening).
 
-Validates https + public DNS before connect, refuses private redirect targets,
-and never returns raw response bodies to callers (use status-only errors).
+Validates https + public DNS before connect, **pins the resolved address**
+for the TCP/TLS connect (no second DNS lookup → no rebinding race), refuses
+redirects, and never returns raw response bodies to callers (status-only errors).
 """
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import socket
-import urllib.error
-import urllib.request
+import ssl
 from typing import Any
 from urllib.parse import urlparse
 
-from services.ssrf import public_url_error
+from services.ssrf import _BLOCKED_HOSTS, public_url_error
 
 
 class SafeFetchError(RuntimeError):
@@ -51,6 +52,27 @@ def assert_safe_https_url(url: str) -> str:
 
 
 def _resolve_public(hostname: str, port: int) -> list[tuple[socket.AddressFamily, str]]:
+    lowered = hostname.lower().rstrip(".")
+    if lowered in _BLOCKED_HOSTS:
+        raise SafeFetchError("URL host is not allowed")
+    # Literal IP hosts — check without DNS.
+    try:
+        lit = ipaddress.ip_address(hostname)
+    except ValueError:
+        lit = None
+    if lit is not None:
+        if (
+            lit.is_loopback
+            or lit.is_link_local
+            or lit.is_private
+            or lit.is_multicast
+            or lit.is_reserved
+            or lit.is_unspecified
+        ):
+            raise SafeFetchError("URL resolves to a private or metadata address")
+        family = socket.AF_INET6 if lit.version == 6 else socket.AF_INET
+        return [(family, str(lit))]
+
     try:
         infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
@@ -78,9 +100,29 @@ def _resolve_public(hostname: str, port: int) -> list[tuple[socket.AddressFamily
     return allowed
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
-        raise SafeFetchError(f"HTTP redirect {code} is not allowed")
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that dials a pre-validated IP (SNI/Host stay on hostname)."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        pinned_ip: str,
+        timeout: float,
+        context: ssl.SSLContext,
+    ):
+        self._pinned_ip = pinned_ip
+        super().__init__(host, port=port, timeout=timeout, context=context)
+
+    def connect(self) -> None:  # noqa: D401 — dial pinned IP; SNI uses hostname
+        # No HTTP proxy / CONNECT tunnel: proxies would reintroduce DNS.
+        sock = socket.create_connection((self._pinned_ip, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
 
 
 def safe_urlopen(
@@ -91,35 +133,55 @@ def safe_urlopen(
     method: str = "GET",
     timeout: float = 30,
 ) -> bytes:
-    """GET/POST/PUT an https public URL without following redirects."""
-    target = assert_safe_https_url(url)
+    """GET/POST/PUT an https public URL without following redirects.
+
+    DNS is resolved **once**; the TCP/TLS connect uses that pinned address so a
+    rebinding response cannot swap a private IP in after the safety check.
+    """
+    target = normalize_https_url(url)
     parsed = urlparse(target)
     assert parsed.hostname is not None
+    hostname = parsed.hostname
     port = parsed.port or 443
-    # Re-check DNS immediately before connect (rebinding guard).
-    _resolve_public(parsed.hostname, port)
-
-    req = urllib.request.Request(
-        target,
-        data=data,
-        headers=headers or {},
-        method=method,
+    allowed = _resolve_public(hostname, port)
+    # Prefer IPv4 when both are public; otherwise first allowed.
+    _family, pinned_ip = next(
+        ((f, a) for f, a in allowed if f == socket.AF_INET),
+        allowed[0],
     )
-    opener = urllib.request.build_opener(_NoRedirect)
+
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    req_headers = {k: v for k, v in (headers or {}).items()}
+    # Host must remain the original name for vhosts; do not send the IP.
+    if "Host" not in req_headers and "host" not in {k.lower() for k in req_headers}:
+        req_headers["Host"] = hostname if parsed.port is None else f"{hostname}:{parsed.port}"
+
+    context = ssl.create_default_context()
+    conn = _PinnedHTTPSConnection(
+        hostname,
+        port,
+        pinned_ip=pinned_ip,
+        timeout=timeout,
+        context=context,
+    )
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            return resp.read()
+        conn.request(method, path, body=data, headers=req_headers)
+        resp = conn.getresponse()
+        body = resp.read()
+        if 300 <= resp.status < 400:
+            raise SafeFetchError(f"HTTP redirect {resp.status} is not allowed")
+        if resp.status >= 400:
+            raise SafeFetchError(f"HTTP {resp.status}")
+        return body
     except SafeFetchError:
         raise
-    except urllib.error.HTTPError as exc:
-        # Drain body but never surface it.
-        try:
-            exc.read()
-        except Exception:
-            pass
-        raise SafeFetchError(f"HTTP {exc.code}") from exc
     except Exception as exc:
         raise SafeFetchError("request failed") from exc
+    finally:
+        conn.close()
 
 
 def safe_json(
