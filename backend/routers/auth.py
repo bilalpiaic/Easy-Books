@@ -722,10 +722,12 @@ def inspect_invite(token: str, session: SessionDep):
     if invite is None or invite.accepted_at is not None or invite.expires_at < datetime.utcnow():
         raise HTTPException(status_code=404, detail="Invite is invalid or has expired")
     tenant = session.get(Tenant, invite.tenant_id)
+    existing = session.exec(select(User).where(User.email == invite.email)).first()
     return {
         "email": invite.email,
         "role": invite.role,
         "company_name": tenant.name if tenant else "",
+        "existing_account": existing is not None,
     }
 
 

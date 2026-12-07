@@ -20,7 +20,6 @@ interface Invite {
   id: number
   email: string
   role: string
-  token: string
   expires_at: string
   expired: boolean
 }
@@ -215,7 +214,7 @@ function AddMember({ isOwner, onChange }: { isOwner: boolean; onChange: () => vo
   const [mode, setMode] = useState<"create" | "invite">("create")
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [created, setCreated] = useState<{ label: string; value: string } | null>(null)
+  const [created, setCreated] = useState<{ label: string; value: string; secret?: boolean } | null>(null)
 
   const roleOptions = ROLES.filter(r => r !== "owner" || isOwner)
   const inputCls = "mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm focus:border-[var(--primary)] focus:outline-none"
@@ -225,35 +224,35 @@ function AddMember({ isOwner, onChange }: { isOwner: boolean; onChange: () => vo
     try {
       if (mode === "create") {
         const r = await apiFetch<{
-          temporary_password?: string; email: string; attached?: boolean
+          temporary_password?: string
+          email?: string
+          pending_acceptance?: boolean
+          message?: string
         }>("/api/users", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, full_name: name, role }),
         })
-        if (r.attached) {
+        if (r.pending_acceptance) {
           setCreated({
-            label: `${r.email} already had an account — attached to this company`,
-            value: "They can switch via the company switcher in the top nav.",
+            label: `Invitation emailed to ${r.email ?? email}`,
+            value: r.message ?? "They must accept via the emailed link before joining.",
+            secret: false,
           })
         } else {
-          setCreated({ label: `Temporary password for ${r.email}`, value: r.temporary_password ?? "" })
+          setCreated({ label: `Temporary password for ${r.email ?? email}`, value: r.temporary_password ?? "", secret: true })
         }
       } else {
         const r = await apiFetch<{
-          accept_path?: string; attached?: boolean; email?: string; message?: string
+          email?: string; message?: string; pending_acceptance?: boolean
         }>("/api/users/invites", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, role }),
         })
-        if (r.attached) {
-          setCreated({
-            label: `${r.email ?? email} attached to this company`,
-            value: r.message ?? "They can switch via the client switcher.",
-          })
-        } else {
-          const link = `${window.location.origin}${r.accept_path}`
-          setCreated({ label: `Invite link for ${email}`, value: link })
-        }
+        setCreated({
+          label: `Invitation emailed to ${r.email ?? email}`,
+          value: r.message ?? "They must accept via the emailed link before joining.",
+          secret: false,
+        })
       }
       setEmail(""); setName(""); setRole("viewer"); onChange()
     } catch (e) { setErr(e instanceof Error ? e.message : "Failed") }
@@ -270,7 +269,14 @@ function AddMember({ isOwner, onChange }: { isOwner: boolean; onChange: () => vo
         </div>
       </div>
 
-      {created && <CopyBanner label={created.label} value={created.value} onClose={() => setCreated(null)} />}
+      {created && (
+        <CopyBanner
+          label={created.label}
+          value={created.value}
+          secret={created.secret !== false}
+          onClose={() => setCreated(null)}
+        />
+      )}
 
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -294,13 +300,13 @@ function AddMember({ isOwner, onChange }: { isOwner: boolean; onChange: () => vo
         {err && <p className="text-sm text-red-700">{err}</p>}
         <p className="text-[11px] text-[var(--text-primary)]/45">
           {mode === "create"
-            ? "Creates a new account with a temporary password (shown once), or attaches an existing Easy-Books email to this company."
-            : "For a new email: generates a 7-day invite link. If the email already has an account, they are attached immediately and can switch companies from the top nav."}
+            ? "Creates a new account with a temporary password (shown once). If the email already has an Easy-Books account, an invite is emailed and they must accept it."
+            : "Emails a 7-day invite. Existing accounts must accept with their current password before joining; they are never attached silently."}
         </p>
         <button type="submit" disabled={busy}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--primary)] text-black text-sm font-bold hover:bg-[#d4af60] transition disabled:opacity-60">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : mode === "create" ? <UserPlus className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
-          {mode === "create" ? "Create account" : "Generate invite link"}
+          {mode === "create" ? "Create account" : "Send invite"}
         </button>
       </form>
     </section>
@@ -325,7 +331,7 @@ function Invites({ invites, isOwner, onChange }: { invites: Invite[]; isOwner: b
             <tr>
               <th className="text-left px-4 py-2 font-semibold">Email</th>
               <th className="text-left px-4 py-2 font-semibold">Role</th>
-              <th className="text-left px-4 py-2 font-semibold">Link</th>
+              <th className="text-left px-4 py-2 font-semibold">Expires</th>
               <th className="text-right px-4 py-2 font-semibold">{t('col.actions', 'Actions')}</th>
             </tr>
           </thead>
@@ -334,8 +340,8 @@ function Invites({ invites, isOwner, onChange }: { invites: Invite[]; isOwner: b
               <tr key={iv.id} className="border-t border-[var(--border)]">
                 <td className="px-4 py-2.5">{iv.email}{iv.expired && <span className="text-[10px] text-red-600"> (expired)</span>}</td>
                 <td className="px-4 py-2.5"><RoleBadge role={iv.role} /></td>
-                <td className="px-4 py-2.5">
-                  <CopyButton value={`${typeof window !== "undefined" ? window.location.origin : ""}/accept-invite?token=${iv.token}`} />
+                <td className="px-4 py-2.5 whitespace-nowrap text-[var(--text-primary)]/70">
+                  {fmtDateTime(iv.expires_at) || "—"}
                 </td>
                 <td className="px-4 py-2.5 text-right">
                   <button onClick={() => revoke(iv.id)} disabled={busyId === iv.id}
@@ -352,33 +358,34 @@ function Invites({ invites, isOwner, onChange }: { invites: Invite[]; isOwner: b
   )
 }
 
-function CopyButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      onClick={() => { navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
-      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[var(--border)] text-xs hover:bg-[var(--bg-page)] transition"
-    >
-      {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-      {copied ? "Copied" : "Copy link"}
-    </button>
-  )
-}
-
-function CopyBanner({ label, value, onClose }: { label: string; value: string; onClose: () => void }) {
+function CopyBanner({
+  label,
+  value,
+  onClose,
+  secret = true,
+}: {
+  label: string
+  value: string
+  onClose: () => void
+  secret?: boolean
+}) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-sm">
       <p className="text-emerald-900 font-semibold text-xs uppercase tracking-wide">{label}</p>
       <div className="mt-1.5 flex items-center gap-2">
         <code className="flex-1 bg-white border border-emerald-200 rounded-lg px-3 py-1.5 text-xs break-all">{value}</code>
-        <button onClick={() => { navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition shrink-0">
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy"}
-        </button>
+        {secret && (
+          <button onClick={() => { navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition shrink-0">
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy"}
+          </button>
+        )}
         <button onClick={onClose} className="text-emerald-700/60 hover:text-emerald-900 text-xs px-1">✕</button>
       </div>
-      <p className="mt-1 text-[11px] text-emerald-800/70">Copy this now — it won&apos;t be shown again.</p>
+      {secret && (
+        <p className="mt-1 text-[11px] text-emerald-800/70">Copy this now — it won&apos;t be shown again.</p>
+      )}
     </div>
   )
 }

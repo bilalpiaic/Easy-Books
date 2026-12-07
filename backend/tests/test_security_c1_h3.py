@@ -149,6 +149,25 @@ def test_c1_admin_cannot_reset_multi_tenant_user_password(client: TestClient):
     assert "forgot-password" in r.json()["detail"].lower() or "another company" in r.json()["detail"].lower()
 
 
+def test_c1_inspect_invite_flags_existing_account(client: TestClient):
+    _signup(client, "exist@c1flag.test", "Exist Co")
+    _signup(client, "host@c1flag.test", "Host Co")
+    host = _login(client, "host@c1flag.test")
+    client.post(
+        "/api/users/invites",
+        headers=_hdr(host),
+        json={"email": "exist@c1flag.test", "role": "viewer"},
+    )
+    token = _pending_invite_token(client, "exist@c1flag.test")
+    client.cookies.clear()
+    info = client.get(f"/api/auth/invite/{token}")
+    assert info.status_code == 200, info.text
+    body = info.json()
+    assert body["email"] == "exist@c1flag.test"
+    assert body["existing_account"] is True
+    assert "token" not in body
+
+
 def test_c1_accept_invite_still_works_with_password(client: TestClient):
     _signup(client, "alice@c1ok.test", "Alice Co")
     _signup(client, "bob@c1ok.test", "Bob Co")
