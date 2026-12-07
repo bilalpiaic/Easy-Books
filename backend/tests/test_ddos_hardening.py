@@ -239,6 +239,15 @@ def test_page_size_rejects_non_positive_limit(client: TestClient, monkeypatch):
         assert "positive" in r.json()["detail"].lower()
 
 
+def test_page_size_rejects_percent_encoded_limit_name(client: TestClient, monkeypatch):
+    """Percent-encoded ``limit`` keys must not skip the decoded query gate."""
+    monkeypatch.setenv("MAX_PAGE_SIZE", "10")
+    auth = _signup(client, "pageenc@t.com")
+    for q in ("l%69mit=999999", "%6Cimit=-1", "l%69mit=1&l%69mit=999999"):
+        r = client.get(f"/api/customers?{q}", headers=auth)
+        assert r.status_code == 400, (q, r.text)
+
+
 def test_upload_path_requires_boundary(monkeypatch):
     """``/api/backup`` must not treat ``/api/backups`` as an upload."""
     from services.request_hardening import _is_upload_path, max_request_body_bytes, max_upload_body_bytes, _ceiling_for

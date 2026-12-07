@@ -107,7 +107,8 @@ caller IP so `/login` and `/forgot-password` can mount the widget before the
 next POST. Successful logins flip `LoginAttempt.failed=false` so shared-NAT
 successes do not permanently trip the gate. Upload body ceilings apply only to
 exact upload roots / children (`/api/backup` ≠ `/api/backups`). `MAX_PAGE_SIZE`
-rejects **every** duplicate `limit=` value (FastAPI binds the last) and rejects
+rejects **every** duplicate `limit=` value via Starlette's decoded query params
+(so percent-encoded names like `l%69mit` cannot skip the gate) and rejects
 non-positive values (`limit=-1` is unbounded on SQLite). Rate limiting
 runs **before** request hardening so oversize 413s still consume the IP bucket.
 AI token budgets meter the current message **plus** prior history, system prompt,

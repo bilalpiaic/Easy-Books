@@ -141,15 +141,15 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
             )
 
         # Pagination cap — reject absurd limit= values before they hit SQL.
-        # Check *every* duplicate: Starlette/FastAPI bind the last value via
-        # QueryParams.get, while parse_qs lists all; taking only [0] let
-        # ``?limit=1&limit=999999`` bypass the ceiling.
-        # Also reject non-positive values: SQLite treats ``LIMIT -1`` as
-        # unbounded, so ``limit=-1`` would otherwise dump the full list.
-        if "limit=" in query:
+        # Use Starlette's decoded query params (same binding FastAPI uses), not
+        # a raw ``"limit=" in query`` substring check — percent-encoded names
+        # like ``l%69mit`` / ``%6Cimit`` decode to ``limit`` and would otherwise
+        # skip this gate.
+        # Check *every* duplicate (getlist), reject non-positive values
+        # (SQLite ``LIMIT -1`` is unbounded), and reject values above MAX_PAGE_SIZE.
+        limits = request.query_params.getlist("limit")
+        if limits:
             try:
-                from urllib.parse import parse_qs
-                limits = parse_qs(query).get("limit", [])
                 page_max = max_page_size()
                 for raw_lim in limits:
                     lim = int(raw_lim)
