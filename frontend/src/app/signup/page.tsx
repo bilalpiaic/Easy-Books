@@ -12,6 +12,7 @@ import {
   trialIsLocked,
 } from "@/components/StandaloneTrialLock"
 import AppLogo from "@/components/AppLogo"
+import { CaptchaField, fetchCaptchaConfig } from "@/components/CaptchaField"
 
 export default function SignupPage() {
   const [trialDays, setTrialDays] = useState<number | null>(null)
@@ -24,13 +25,16 @@ export default function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState("")
   const [error, setError] = useState("")
   const [isLoading, setIsLoading] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [showCaptcha, setShowCaptcha] = useState(false)
   const router = useRouter()
 
   useEffect(() => {
-    fetchAuthProviders()
-      .then((p) => {
+    Promise.all([fetchAuthProviders(), fetchCaptchaConfig()])
+      .then(([p, captcha]) => {
         setLocked(trialIsLocked(p.demo_trial))
         setTrialDays(p.demo_trial?.days ?? 15)
+        setShowCaptcha(!!(captcha?.provider && captcha?.site_key && captcha.required_on_signup))
       })
       .catch(() => {})
       .finally(() => setReady(true))
@@ -61,6 +65,8 @@ export default function SignupPage() {
           company_name: companyName,
           // Always base — industry features come from System → Add-ons after login.
           business_model: "simple",
+          captcha_token: captchaToken || undefined,
+          turnstile_token: captchaToken || undefined,
         }),
       })
 
@@ -194,6 +200,8 @@ export default function SignupPage() {
                 required
               />
             </div>
+
+            <CaptchaField visible={showCaptcha} onToken={setCaptchaToken} />
 
             {error && (
               <p className="text-red-600 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>

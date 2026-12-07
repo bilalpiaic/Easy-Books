@@ -12,6 +12,7 @@ import {
   type DemoTrial,
 } from "@/components/StandaloneTrialLock"
 import AppLogo from "@/components/AppLogo"
+import { CaptchaField, fetchCaptchaConfig } from "@/components/CaptchaField"
 
 const DEMO_EMAIL = "demo.simple@easy-books.app"
 const DEMO_PASSWORD = "demo1234"
@@ -35,15 +36,20 @@ function LoginForm() {
   const [error, setError] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [demoLoading, setDemoLoading] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [showCaptcha, setShowCaptcha] = useState(false)
   const router = useRouter()
 
   useEffect(() => {
     reconcileAuthOnLoad()
     let cancelled = false
-    fetchAuthProviders()
-      .then((p) => {
+    Promise.all([fetchAuthProviders(), fetchCaptchaConfig()])
+      .then(([p, captcha]) => {
         if (cancelled) return
         setProviders(p)
+        if (captcha?.always && captcha.provider && captcha.site_key) {
+          setShowCaptcha(true)
+        }
         if (trialIsLocked(p.demo_trial)) {
           removeAuthToken()
           return
@@ -97,6 +103,10 @@ function LoginForm() {
     const formData = new FormData()
     formData.append("username", user)
     formData.append("password", pass)
+    if (captchaToken) {
+      formData.append("captcha_token", captchaToken)
+      formData.append("turnstile_token", captchaToken)
+    }
     let response: Response
     try {
       response = await fetch(`${apiBase}/api/auth/login`, {
@@ -108,6 +118,9 @@ function LoginForm() {
     }
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
+      if (response.status === 403 && typeof body.detail === "string" && body.detail.includes("CAPTCHA")) {
+        setShowCaptcha(true)
+      }
       if (response.status === 401) {
         throw new Error("Invalid email or password")
       }
@@ -239,6 +252,7 @@ function LoginForm() {
                 required
               />
             </div>
+            <CaptchaField visible={showCaptcha} onToken={setCaptchaToken} />
             {error && <p className="text-sm text-red-700">{error}</p>}
             <button
               type="submit"
