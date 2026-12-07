@@ -58,6 +58,31 @@ def test_v1_alias_shares_signup_path_limit(client: TestClient, monkeypatch):
     assert r.headers.get("Retry-After")
 
 
+def test_probe_exemption_is_exact_not_suffix(client: TestClient, monkeypatch):
+    """``/api/x/health/live`` must NOT skip rate limits via suffix matching."""
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")
+    assert client.get("/api/customers").status_code == 401
+    assert client.get("/api/customers").status_code == 429
+    # Real probes still exempt
+    assert client.get("/api/health/live").status_code == 200
+    assert client.get("/api/v1/health/ready").status_code == 200
+    # Suffix lookalike is rate-limited like any other anon path
+    r = client.get("/api/customers/health/live")
+    assert r.status_code == 429
+
+
+def test_auth_rate_limit_log_redacts_email(client: TestClient, monkeypatch, capsys):
+    monkeypatch.setenv("RATE_LIMIT_AUTHENTICATED_PER_MIN", "1")
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1000")
+    auth = _signup(client, "pii-log@t.com")
+    assert client.get("/api/customers", headers=auth).status_code == 200
+    r = client.get("/api/customers", headers=auth)
+    assert r.status_code == 429
+    err = capsys.readouterr().err
+    assert "pii-log@t.com" not in err
+    assert "sub_sha=" in err or "rate_limited" in err
+
+
 def test_login_path_limit_independent_of_anon_bucket(client: TestClient, monkeypatch):
     """Login uses its dedicated path rule + DB throttle, not the anon bucket."""
     monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")

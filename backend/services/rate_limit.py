@@ -31,16 +31,14 @@ from services.sliding_window import allow_info
 
 _WINDOW_SECONDS = 60
 
-# Probe endpoints stay exempt so orchestrators never 429 themselves.
-_PROBE_SUFFIXES = (
-    "/health/live",
-    "/health/ready",
-)
+# Probe / docs endpoints stay fully exempt — exact canonical paths only
+# (never suffix-match, or ``/api/x/health/live`` would skip every limiter).
 _PROBE_EXACT = {
     "/docs",
     "/openapi.json",
     "/api/version",
-    "/api/v1/version",
+    "/api/health/live",
+    "/api/health/ready",
 }
 
 # Paths counted only by their dedicated rule (not the general anon/auth bucket).
@@ -52,6 +50,7 @@ _SKIP_GENERAL = {
     "/api/auth/reset-password",
     "/api/auth/accept-invite",
     "/api/auth/totp/verify",
+    "/api/health",  # dedicated RATE_LIMIT_HEALTH_PER_MIN only — not /health/*
 }
 
 
@@ -100,12 +99,8 @@ def canonical_api_path(path: str) -> str:
 
 
 def _exempt_probe(path: str) -> bool:
-    if path in _PROBE_EXACT:
-        return True
-    canon = canonical_api_path(path)
-    return any(canon.endswith(suf) or canon == f"/api{suf}" for suf in _PROBE_SUFFIXES) or (
-        canon.startswith("/api/health/live") or canon.startswith("/api/health/ready")
-    )
+    """True only for exact probe/docs paths (after /api/v1 → /api canonicalize)."""
+    return canonical_api_path(path) in _PROBE_EXACT
 
 
 def _resolve_identity(request: Request) -> tuple[str, object]:
@@ -156,11 +151,24 @@ def _skips_general(path: str) -> bool:
     canon = canonical_api_path(path)
     if canon in _SKIP_GENERAL:
         return True
+    # Portal uses a dedicated prefix rule; everything under it skips general.
     if canon.startswith("/api/portal/") or canon == "/api/portal":
         return True
-    if canon == "/api/health" or canon.startswith("/api/health/"):
-        return True
+    # /api/health/live|ready are fully exempt via _exempt_probe.
+    # Other /api/health/* fall through to the general anon/auth buckets.
     return False
+
+
+def _log_identity(kind: str, key) -> str:
+    """Coarse identity for security logs — never raw JWT email (sub)."""
+    import hashlib
+    if kind == "auth" and isinstance(key, tuple) and len(key) >= 2:
+        tenant_id, sub = key[0], key[1]
+        digest = hashlib.sha256(str(sub).encode("utf-8")).hexdigest()[:12]
+        return f"tenant={tenant_id}:sub_sha={digest}"
+    if kind in ("anon", "auth_ip", "path"):
+        return f"ip={str(key)[:64]}"
+    return str(key)[:64]
 
 
 def _deny(detail: str, retry_after: int, *, path: str, kind: str, key, limit: int) -> JSONResponse:
@@ -171,8 +179,7 @@ def _deny(detail: str, retry_after: int, *, path: str, kind: str, key, limit: in
         kind=kind,
         limit=limit,
         retry_after=retry,
-        # key may be IP string or (tenant, sub) — stringify coarsely
-        identity=str(key)[:120],
+        identity=_log_identity(kind, key),
     )
     return JSONResponse(
         {"detail": detail},
