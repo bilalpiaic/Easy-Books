@@ -230,12 +230,13 @@ app = FastAPI(title="Easy-Books API", lifespan=lifespan)
 
 # Middleware ordering (Starlette wraps in reverse-add order — last added
 # runs first on the request path):
-#   request hardening (body/query/page-size) → rate limit → CSRF → idempotency → CORS
-# Hardening + rate limiting reject cheap before CSRF/idempotency work.
+#   rate limit → request hardening (body/query/page-size) → CSRF → idempotency → CORS
+# Rate limit is outermost so oversize 413s still consume the anon/auth bucket
+# (otherwise chunked oversize POSTs could burn CPU buffering with no 429).
 app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(CsrfMiddleware)
-app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestHardeningMiddleware)
+app.add_middleware(RateLimitMiddleware)
 
 _allowed_origins = parse_frontend_origins()
 app.add_middleware(

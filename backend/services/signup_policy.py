@@ -15,7 +15,12 @@ from datetime import datetime, timezone
 from sqlmodel import Session, func, select
 
 from models import User
-from services.bot_protection import captcha_secret, enforce_captcha, verify_captcha
+from services.bot_protection import (
+    captcha_secret,
+    captcha_site_key,
+    enforce_captcha,
+    verify_captcha,
+)
 from services.security_policy import is_production
 
 _DISPOSABLE = {
@@ -40,11 +45,16 @@ def signup_enabled() -> bool:
 
 
 def signup_preflight_gaps() -> list[str]:
-    """Missing controls that must exist before production signup is allowed."""
+    """Missing controls that must exist before production signup is allowed.
+
+    CAPTCHA requires both secret **and** site key — secret-only env used to
+    pass preflight while ``captcha_required_for`` no-oped, leaving signup
+    open without a bot gate.
+    """
     if not is_production():
         return []
     gaps: list[str] = []
-    if not captcha_secret():
+    if not captcha_secret() or not captcha_site_key():
         gaps.append("Turnstile/hCaptcha")
     if not _flag("SIGNUP_EMAIL_VERIFICATION"):
         gaps.append("email verification")

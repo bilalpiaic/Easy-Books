@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict, deque
-from typing import Any
+from typing import Any, Iterable, Sequence
 
 from fastapi import HTTPException
 
@@ -19,6 +19,9 @@ from services.sliding_window import allow, consume
 # Separate memory maps so tests can clear them without touching the global RL.
 _REQ_BUCKETS: dict[Any, deque] = defaultdict(deque)
 _TOK_BUCKETS: dict[Any, deque] = defaultdict(deque)
+
+# Specialist tool results are truncated at 15k chars; up to AI_MAX_STEPS loops.
+_TOOL_RESULT_CHARS = 15_000
 
 
 def reset_budgets() -> None:
@@ -49,15 +52,43 @@ def request_timeout_sec() -> float:
     return float(_int_env("AI_REQUEST_TIMEOUT_SEC", 120))
 
 
-def estimate_tokens(message: str, *, pipeline_max_tokens: int = 7674) -> int:
-    """Rough token estimate: chars/4 for the prompt + pipeline max_tokens ceiling.
+def _chars_to_tokens(chars: int) -> int:
+    return max(0, chars // 4)
 
-    Exact provider usage is not always available mid-stream; this is a cost
-    guard, not a bill. 30+1500+2048+4096 ≈ 7674 across triage/reviewer/
-    specialist/drafting.
+
+def estimate_tokens(
+    message: str,
+    *,
+    history: Sequence[str] | None = None,
+    system_prompt: str | None = None,
+    pipeline_max_tokens: int = 7674,
+) -> int:
+    """Conservative token estimate for one chat turn.
+
+    Includes the current message, prior history turns (already truncated by
+    the caller), system prompt, a tool-result ceiling for the specialist
+    loop, and the pipeline ``max_tokens`` sum across triage/reviewer/
+    specialist/drafting (30+1500+2048+4096 ≈ 7674). Exact provider usage is
+    not always available mid-stream; this is a cost guard, not a bill.
     """
-    prompt = max(1, len(message or "") // 4)
-    return prompt + pipeline_max_tokens
+    prompt_chars = len(message or "")
+    if history:
+        prompt_chars += sum(len(h or "") for h in history)
+    if system_prompt:
+        prompt_chars += len(system_prompt)
+    else:
+        # Typical company system prompt without fetching settings.
+        prompt_chars += _int_env("AI_ESTIMATED_SYSTEM_CHARS", 800)
+
+    tool_chars = _int_env(
+        "AI_ESTIMATED_TOOL_CHARS",
+        max_tool_steps() * _TOOL_RESULT_CHARS,
+    )
+    return (
+        max(1, _chars_to_tokens(prompt_chars))
+        + _chars_to_tokens(tool_chars)
+        + pipeline_max_tokens
+    )
 
 
 def _period_seconds(kind: str) -> int:
@@ -69,6 +100,8 @@ def check_and_consume(
     tenant_id: int,
     user_id: int,
     message: str,
+    history: Iterable[str] | None = None,
+    system_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Raise HTTP 429 if any budget is exhausted; otherwise consume one turn.
 
@@ -80,7 +113,8 @@ def check_and_consume(
     ):
         return {"enabled": False}
 
-    tokens = estimate_tokens(message)
+    hist_list = list(history) if history is not None else None
+    tokens = estimate_tokens(message, history=hist_list, system_prompt=system_prompt)
     checks = [
         ("user_day_req", "AI_USER_REQUESTS_PER_DAY", 200, "day", 1, (tenant_id, user_id), _REQ_BUCKETS),
         ("tenant_day_req", "AI_TENANT_REQUESTS_PER_DAY", 1000, "day", 1, tenant_id, _REQ_BUCKETS),

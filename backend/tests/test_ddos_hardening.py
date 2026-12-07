@@ -110,6 +110,26 @@ def test_request_body_too_large(client: TestClient, monkeypatch):
     assert r.status_code == 413
 
 
+def test_oversize_body_still_rate_limited(client: TestClient, monkeypatch):
+    """Rate limit runs before hardening so 413s consume the anon bucket."""
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "2")
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", "64")
+    for _ in range(2):
+        r = client.post(
+            "/api/customers",
+            headers={"Content-Length": "9999"},
+            content=b"x" * 100,
+        )
+        assert r.status_code == 413, r.text
+    r = client.post(
+        "/api/customers",
+        headers={"Content-Length": "9999"},
+        content=b"x" * 100,
+    )
+    assert r.status_code == 429
+    assert r.headers.get("Retry-After")
+
+
 def test_chunked_body_capped_without_content_length(monkeypatch):
     """Missing Content-Length must still enforce MAX_REQUEST_BODY_BYTES."""
     import asyncio
@@ -321,6 +341,25 @@ def test_ai_budget_unit_trips(monkeypatch):
         assert exc.headers.get("Retry-After")
 
 
+def test_ai_token_estimate_includes_history_and_tools(monkeypatch):
+    from services.ai_budget import estimate_tokens
+    monkeypatch.setenv("AI_MAX_STEPS", "2")
+    monkeypatch.setenv("AI_ESTIMATED_TOOL_CHARS", "1000")
+    monkeypatch.setenv("AI_ESTIMATED_SYSTEM_CHARS", "100")
+    small = estimate_tokens("hi", history=[], system_prompt="sys")
+    large = estimate_tokens(
+        "hi",
+        history=["a" * 4000, "b" * 4000],
+        system_prompt="sys",
+    )
+    assert large > small
+    # History alone adds ~2000 tokens (8000 chars / 4)
+    assert large - small >= 1900
+    # Tool ceiling is included even with empty history
+    bare = estimate_tokens("x", history=[], system_prompt="")
+    assert bare > 7674  # pipeline ceiling + tool chars/4
+
+
 def test_captcha_required_on_signup_when_configured(client: TestClient, monkeypatch):
     monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
     monkeypatch.setenv("TURNSTILE_SITE_KEY", "test-site")
@@ -416,6 +455,23 @@ def test_captcha_not_enforced_without_site_key(client: TestClient, monkeypatch):
     assert cfg["provider"] is None
     assert cfg["site_key"] is None
     assert cfg["required_on_signup"] is False
+
+
+def test_production_signup_preflight_requires_site_key(client: TestClient, monkeypatch):
+    """Secret-only CAPTCHA must fail production signup preflight (fail closed)."""
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SIGNUP_ENABLED", "true")
+    monkeypatch.setenv("TURNSTILE_SECRET", "sekrit-only")
+    monkeypatch.delenv("TURNSTILE_SITE_KEY", raising=False)
+    monkeypatch.setenv("SIGNUP_EMAIL_VERIFICATION", "true")
+    monkeypatch.setenv("SMTP_HOST", "localhost")
+    monkeypatch.setenv("SIGNUP_BLOCK_DISPOSABLE", "true")
+    r = client.post("/api/auth/signup", json={
+        "email": "prod-nosite@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    })
+    assert r.status_code == 403
+    assert "Turnstile" in r.json()["detail"] or "hCaptcha" in r.json()["detail"]
 
 
 def test_public_config_exposes_site_key_only(client: TestClient, monkeypatch):

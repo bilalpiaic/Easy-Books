@@ -678,20 +678,27 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
         raise HTTPException(400, str(exc))
 
     _check_rate_limit(session, user)
-    from services.ai_budget import check_and_consume
-    check_and_consume(
-        tenant_id=user.tenant_id,
-        user_id=user.id,
-        message=body.message,
-    )
 
-    # Server-side history (last MAX_HISTORY turns), then persist the new user msg.
+    # Server-side history (last MAX_HISTORY turns) — fetched before the token
+    # budget so estimate_tokens meters prior turns, not only the new message.
     history_rows = session.exec(
         select(AiChatMessage).where(AiChatMessage.session_id == chat_session.id)
         .order_by(AiChatMessage.id.desc()).limit(MAX_HISTORY)
     ).all()
     company_name = _get_company_name(session, user)
-    messages: list[dict] = [{"role": "system", "content": _build_system_prompt(company_name)}]
+    system_prompt = _build_system_prompt(company_name)
+    history_texts = [m.content[:MAX_MESSAGE_CHARS] for m in reversed(history_rows)]
+
+    from services.ai_budget import check_and_consume
+    check_and_consume(
+        tenant_id=user.tenant_id,
+        user_id=user.id,
+        message=body.message,
+        history=history_texts,
+        system_prompt=system_prompt,
+    )
+
+    messages: list[dict] = [{"role": "system", "content": system_prompt}]
     messages += [
         {"role": m.role, "content": m.content[:MAX_MESSAGE_CHARS]}
         for m in reversed(history_rows)
