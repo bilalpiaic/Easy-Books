@@ -17,13 +17,13 @@ operator steps that cannot be fully expressed in application code.
 | Layer | Mechanism | Default |
 |-------|-----------|---------|
 | Global API rate limit | `RateLimitMiddleware` — per authenticated user/tenant **and** per IP; Redis when `REDIS_URL` is set, in-memory otherwise | 1000/min auth, 100/min anon, 2000/min auth-by-IP |
-| Path-specific limits | Stricter buckets for login, signup, forgot/reset password, accept-invite, TOTP, AI chat, portal, health | See env table below |
+| Path-specific limits | Stricter buckets for login, signup, forgot/reset password, accept-invite, TOTP, AI chat, portal, health. `/api/v1/*` aliases share the same buckets as `/api/*` | See env table below |
 | Login throttle | DB-backed `LoginAttempt` rows (shared across workers) | 10 / 60s / IP |
 | Forgot-password throttle | DB-backed `PasswordResetAttempt` | 8/IP and 5/email per 15 min |
 | AI hourly cap | Tenant setting + plan ceiling via `sliding_window` | Plan default (free=20/hour) |
 | AI daily/monthly budgets | Per-user and per-tenant request + estimated-token budgets (`services/ai_budget.py`) | See env table |
 | AI prompt / loop / timeout | Max message chars, tool-loop steps, wall-clock request timeout | 4000 chars / 6 steps / 120s |
-| Request hardening | Max body size (separate upload ceiling), max query string, max `limit` page size | 1 MiB / 26 MiB / 2048 B / 500 |
+| Request hardening | Max body size (Content-Length **and** chunked/streamed bodies), separate upload ceiling, max query string, max `limit` page size | 1 MiB / 26 MiB / 2048 B / 500 |
 | Bot protection | Cloudflare Turnstile **or** hCaptcha when keys are set; progressive CAPTCHA after N login failures | Off until keys set |
 | Signup gates | Invite/allowlist/disposable/daily cap + CAPTCHA (existing `signup_policy`) | Production requires CAPTCHA + SMTP + … |
 | 429 responses | JSON body + `Retry-After` header; structured stderr JSON log (no secrets/PII) | — |

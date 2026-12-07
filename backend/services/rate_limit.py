@@ -10,6 +10,9 @@ generous ceilings mean normal desktop use never trips them.
 Login keeps its own DB-backed throttle (LoginAttempt). The global unauth
 bucket does **not** count login (so a login spray cannot starve other anon
 routes, and vice versa); a dedicated path rule still caps login/IP.
+
+``/api/v1/*`` aliases (remounted in ``main.py``) share the same path rules as
+``/api/*`` — matching runs on a canonical path with the ``/v1`` segment stripped.
 """
 from __future__ import annotations
 
@@ -29,18 +32,21 @@ from services.sliding_window import allow_info
 _WINDOW_SECONDS = 60
 
 # Probe endpoints stay exempt so orchestrators never 429 themselves.
-_PROBE_EXEMPT = {
-    "/api/health/live",
-    "/api/health/ready",
+_PROBE_SUFFIXES = (
+    "/health/live",
+    "/health/ready",
+)
+_PROBE_EXACT = {
     "/docs",
     "/openapi.json",
     "/api/version",
+    "/api/v1/version",
 }
 
 # Paths counted only by their dedicated rule (not the general anon/auth bucket).
+# Stored as canonical (/api/...) forms — see ``canonical_api_path``.
 _SKIP_GENERAL = {
     "/api/auth/login",
-    "/api/v1/auth/login",
     "/api/auth/signup",
     "/api/auth/forgot-password",
     "/api/auth/reset-password",
@@ -49,11 +55,10 @@ _SKIP_GENERAL = {
 }
 
 
-# (match, methods|None, env, default_per_min)
-# match: exact path, or prefix ending with /
+# (canonical match, methods|None, env, default_per_min)
+# match: exact path under /api/..., or prefix ending with /
 _PATH_RULES: list[tuple[str, set[str] | None, str, int]] = [
     ("/api/auth/login", {"POST"}, "RATE_LIMIT_LOGIN_PER_MIN", 20),
-    ("/api/v1/auth/login", {"POST"}, "RATE_LIMIT_LOGIN_PER_MIN", 20),
     ("/api/auth/signup", {"POST"}, "RATE_LIMIT_SIGNUP_PER_MIN", 5),
     ("/api/auth/forgot-password", {"POST"}, "RATE_LIMIT_FORGOT_PASSWORD_PER_MIN", 5),
     ("/api/auth/reset-password", {"POST"}, "RATE_LIMIT_RESET_PASSWORD_PER_MIN", 10),
@@ -87,8 +92,20 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def canonical_api_path(path: str) -> str:
+    """Map ``/api/v1/foo`` → ``/api/foo`` so v1 aliases share the same rules."""
+    if path.startswith("/api/v1/") or path == "/api/v1":
+        return "/api/" + path[len("/api/v1/"):] if path.startswith("/api/v1/") else "/api"
+    return path
+
+
 def _exempt_probe(path: str) -> bool:
-    return path in _PROBE_EXEMPT or path.startswith("/api/health/live") or path.startswith("/api/health/ready")
+    if path in _PROBE_EXACT:
+        return True
+    canon = canonical_api_path(path)
+    return any(canon.endswith(suf) or canon == f"/api{suf}" for suf in _PROBE_SUFFIXES) or (
+        canon.startswith("/api/health/live") or canon.startswith("/api/health/ready")
+    )
 
 
 def _resolve_identity(request: Request) -> tuple[str, object]:
@@ -113,20 +130,37 @@ def _resolve_identity(request: Request) -> tuple[str, object]:
 
 
 def _match_path_rules(path: str, method: str) -> list[tuple[str, int]]:
-    """Return list of (scope_key, limit) for matching path rules."""
+    """Return list of (scope_key, limit) for matching path rules.
+
+    Matching uses the canonical ``/api/...`` form so ``/api/v1/...`` aliases
+    hit the same dedicated buckets.
+    """
     matched: list[tuple[str, int]] = []
     method_u = method.upper()
+    canon = canonical_api_path(path)
     for match, methods, env_name, default in _PATH_RULES:
         if methods is not None and method_u not in methods:
             continue
         if match.endswith("/"):
-            ok = path.startswith(match) or path == match.rstrip("/")
+            ok = canon.startswith(match) or canon == match.rstrip("/")
         else:
-            ok = path == match
+            ok = canon == match
         if not ok:
             continue
+        # Scope keyed by canonical match so /api and /api/v1 share one bucket.
         matched.append((f"path:{match}:{method_u}", _int_env(env_name, default)))
     return matched
+
+
+def _skips_general(path: str) -> bool:
+    canon = canonical_api_path(path)
+    if canon in _SKIP_GENERAL:
+        return True
+    if canon.startswith("/api/portal/") or canon == "/api/portal":
+        return True
+    if canon == "/api/health" or canon.startswith("/api/health/"):
+        return True
+    return False
 
 
 def _deny(detail: str, retry_after: int, *, path: str, kind: str, key, limit: int) -> JSONResponse:
@@ -175,12 +209,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Surfaces with dedicated path rules skip the general anon/auth buckets
         # so a drained global bucket cannot starve login/health/portal.
-        if (
-            path in _SKIP_GENERAL
-            or path.startswith("/api/portal/")
-            or path == "/api/health"
-            or path.startswith("/api/health/")
-        ):
+        if _skips_general(path):
             return await call_next(request)
 
         kind, key = _resolve_identity(request)

@@ -1,8 +1,11 @@
 """Request-size / query / pagination hardening middleware.
 
-Rejects oversized bodies (Content-Length), oversized query strings, and
-``limit`` query values above ``MAX_PAGE_SIZE``. Upload routes get a higher
-body ceiling. Does nothing invasive for normal traffic.
+Rejects oversized bodies (Content-Length **and** chunked Transfer-Encoding),
+oversized query strings, and ``limit`` query values above ``MAX_PAGE_SIZE``.
+Upload routes get a higher body ceiling. Does nothing invasive for normal
+traffic.
+
+``/api/v1/*`` aliases are treated like ``/api/*`` for upload-path detection.
 """
 from __future__ import annotations
 
@@ -56,9 +59,65 @@ _UPLOAD_PREFIXES = (
     "/api/imports",
 )
 
+_BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _canonical_api_path(path: str) -> str:
+    if path.startswith("/api/v1/") or path == "/api/v1":
+        return "/api/" + path[len("/api/v1/"):] if path.startswith("/api/v1/") else "/api"
+    return path
+
 
 def _is_upload_path(path: str) -> bool:
-    return any(path == p or path.startswith(p + "/") or path.startswith(p) for p in _UPLOAD_PREFIXES)
+    canon = _canonical_api_path(path)
+    return any(canon == p or canon.startswith(p + "/") or canon.startswith(p) for p in _UPLOAD_PREFIXES)
+
+
+def _ceiling_for(path: str) -> int:
+    return max_upload_body_bytes() if _is_upload_path(path) else max_request_body_bytes()
+
+
+async def _read_body_capped(request: Request, ceiling: int) -> tuple[bytes | None, JSONResponse | None]:
+    """Read the request body, rejecting once ``ceiling`` is exceeded.
+
+    Returns ``(body, None)`` on success or ``(None, 413 response)`` on overflow.
+    Re-injects nothing — caller must replace ``request._receive`` when body
+    is returned so downstream handlers still see the payload.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if ceiling > 0 and total > ceiling:
+            security_event(
+                "body_too_large",
+                path=request.url.path,
+                content_length=total,
+                limit=ceiling,
+                upload=_is_upload_path(request.url.path),
+                transfer="streamed",
+            )
+            return None, JSONResponse(
+                {"detail": f"Request body too large (max {ceiling} bytes)."},
+                status_code=413,
+            )
+        chunks.append(chunk)
+    return b"".join(chunks), None
+
+
+def _reinject_body(request: Request, body: bytes) -> None:
+    """Make a previously-consumed body available to the next ASGI consumer."""
+    state = {"sent": False}
+
+    async def receive():
+        if not state["sent"]:
+            state["sent"] = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    request._receive = receive  # noqa: SLF001 — Starlette public pattern for body replay
 
 
 class RequestHardeningMiddleware(BaseHTTPMiddleware):
@@ -98,13 +157,13 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
             except ValueError:
                 return JSONResponse({"detail": "Invalid limit parameter."}, status_code=400)
 
+        ceiling = _ceiling_for(path)
         cl = request.headers.get("content-length")
         if cl is not None:
             try:
                 size = int(cl)
             except ValueError:
                 return JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)
-            ceiling = max_upload_body_bytes() if _is_upload_path(path) else max_request_body_bytes()
             if ceiling > 0 and size > ceiling:
                 security_event(
                     "body_too_large",
@@ -112,10 +171,25 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
                     content_length=size,
                     limit=ceiling,
                     upload=_is_upload_path(path),
+                    transfer="content-length",
                 )
                 return JSONResponse(
                     {"detail": f"Request body too large (max {ceiling} bytes)."},
                     status_code=413,
                 )
+            return await call_next(request)
+
+        # No Content-Length (chunked / missing). Stream-read with a hard cap so
+        # Transfer-Encoding: chunked cannot bypass the advertised body limit.
+        if request.method.upper() in _BODY_METHODS and ceiling > 0:
+            te = (request.headers.get("transfer-encoding") or "").lower()
+            # Always stream-cap body methods without CL — covers chunked and
+            # clients that omit both headers.
+            if te or request.headers.get("content-type"):
+                body, err = await _read_body_capped(request, ceiling)
+                if err is not None:
+                    return err
+                assert body is not None
+                _reinject_body(request, body)
 
         return await call_next(request)

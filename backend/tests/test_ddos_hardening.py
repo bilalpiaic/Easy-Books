@@ -44,6 +44,20 @@ def test_signup_path_limit(client: TestClient, monkeypatch):
     assert r.headers.get("Retry-After")
 
 
+def test_v1_alias_shares_signup_path_limit(client: TestClient, monkeypatch):
+    """``/api/v1/*`` remounts must not bypass dedicated path buckets."""
+    monkeypatch.setenv("RATE_LIMIT_SIGNUP_PER_MIN", "2")
+    payload = {
+        "email": "a@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    }
+    assert client.post("/api/auth/signup", json={**payload, "email": "v1a@t.com"}).status_code in (200, 400, 403)
+    assert client.post("/api/v1/auth/signup", json={**payload, "email": "v1b@t.com"}).status_code in (200, 400, 403)
+    r = client.post("/api/v1/auth/signup", json={**payload, "email": "v1c@t.com"})
+    assert r.status_code == 429
+    assert r.headers.get("Retry-After")
+
+
 def test_login_path_limit_independent_of_anon_bucket(client: TestClient, monkeypatch):
     """Login uses its dedicated path rule + DB throttle, not the anon bucket."""
     monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")
@@ -69,6 +83,48 @@ def test_request_body_too_large(client: TestClient, monkeypatch):
         content=b"x" * 100,
     )
     assert r.status_code == 413
+
+
+def test_chunked_body_capped_without_content_length(monkeypatch):
+    """Missing Content-Length must still enforce MAX_REQUEST_BODY_BYTES."""
+    import asyncio
+    from starlette.requests import Request
+    from services.request_hardening import _read_body_capped, max_request_body_bytes
+
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", "32")
+    assert max_request_body_bytes() == 32
+
+    chunks = [b"a" * 20, b"b" * 20]  # 40 bytes total > 32
+    sent = {"i": 0}
+
+    async def receive():
+        if sent["i"] < len(chunks):
+            body = chunks[sent["i"]]
+            sent["i"] += 1
+            return {"type": "http.request", "body": body, "more_body": sent["i"] < len(chunks)}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/auth/forgot-password",
+        "raw_path": b"/api/auth/forgot-password",
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+        "client": ("127.0.0.1", 123),
+        "server": ("test", 80),
+    }
+    request = Request(scope, receive)
+    body, err = asyncio.run(_read_body_capped(request, 32))
+    assert body is None
+    assert err is not None
+    assert err.status_code == 413
 
 
 def test_page_size_cap(client: TestClient, monkeypatch):
