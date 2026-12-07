@@ -229,6 +229,16 @@ def test_page_size_rejects_parameter_pollution(client: TestClient, monkeypatch):
     assert "page size" in r.json()["detail"].lower()
 
 
+def test_page_size_rejects_non_positive_limit(client: TestClient, monkeypatch):
+    """SQLite ``LIMIT -1`` is unbounded — reject before it hits SQL."""
+    monkeypatch.setenv("MAX_PAGE_SIZE", "500")
+    auth = _signup(client, "pageneg@t.com")
+    for q in ("limit=-1", "limit=0", "limit=1&limit=-1"):
+        r = client.get(f"/api/customers?{q}", headers=auth)
+        assert r.status_code == 400, (q, r.text)
+        assert "positive" in r.json()["detail"].lower()
+
+
 def test_upload_path_requires_boundary(monkeypatch):
     """``/api/backup`` must not treat ``/api/backups`` as an upload."""
     from services.request_hardening import _is_upload_path, max_request_body_bytes, max_upload_body_bytes, _ceiling_for

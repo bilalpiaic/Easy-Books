@@ -144,6 +144,8 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
         # Check *every* duplicate: Starlette/FastAPI bind the last value via
         # QueryParams.get, while parse_qs lists all; taking only [0] let
         # ``?limit=1&limit=999999`` bypass the ceiling.
+        # Also reject non-positive values: SQLite treats ``LIMIT -1`` as
+        # unbounded, so ``limit=-1`` would otherwise dump the full list.
         if "limit=" in query:
             try:
                 from urllib.parse import parse_qs
@@ -151,6 +153,18 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
                 page_max = max_page_size()
                 for raw_lim in limits:
                     lim = int(raw_lim)
+                    if lim < 1:
+                        security_event(
+                            "page_size_rejected",
+                            path=path,
+                            limit=lim,
+                            max_page_size=page_max,
+                            reason="non_positive",
+                        )
+                        return JSONResponse(
+                            {"detail": "limit must be a positive integer."},
+                            status_code=400,
+                        )
                     if page_max > 0 and lim > page_max:
                         security_event(
                             "page_size_rejected",
