@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, Suspense } from "react"
+import { useEffect, useRef, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { setAuthToken, setMustChangePwd, setMustSetupTotp, isAuthenticated, reconcileAuthOnLoad, removeAuthToken } from "@/lib/auth"
@@ -12,7 +12,7 @@ import {
   type DemoTrial,
 } from "@/components/StandaloneTrialLock"
 import AppLogo from "@/components/AppLogo"
-import { CaptchaField, fetchCaptchaConfig } from "@/components/CaptchaField"
+import { CaptchaField, captchaVisibleForAuth, fetchCaptchaConfig } from "@/components/CaptchaField"
 
 const DEMO_EMAIL = "demo.simple@easy-books.app"
 const DEMO_PASSWORD = "demo1234"
@@ -38,6 +38,8 @@ function LoginForm() {
   const [demoLoading, setDemoLoading] = useState(false)
   const [captchaToken, setCaptchaToken] = useState<string | null>(null)
   const [showCaptcha, setShowCaptcha] = useState(false)
+  const [afterFailures, setAfterFailures] = useState(3)
+  const localFailuresRef = useRef(0)
   const router = useRouter()
 
   useEffect(() => {
@@ -47,7 +49,10 @@ function LoginForm() {
       .then(([p, captcha]) => {
         if (cancelled) return
         setProviders(p)
-        if (captcha?.always && captcha.provider && captcha.site_key) {
+        if (typeof captcha?.after_failures === "number") {
+          setAfterFailures(captcha.after_failures)
+        }
+        if (captchaVisibleForAuth(captcha)) {
           setShowCaptcha(true)
         }
         if (trialIsLocked(p.demo_trial)) {
@@ -122,10 +127,15 @@ function LoginForm() {
         setShowCaptcha(true)
       }
       if (response.status === 401) {
+        localFailuresRef.current += 1
+        if (afterFailures > 0 && localFailuresRef.current >= afterFailures) {
+          setShowCaptcha(true)
+        }
         throw new Error("Invalid email or password")
       }
       throw new Error(typeof body.detail === "string" ? body.detail : "Invalid email or password")
     }
+    localFailuresRef.current = 0
     const data = await response.json()
     if (data.requires_totp) {
       setPartialToken(data.partial_token)

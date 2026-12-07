@@ -200,6 +200,28 @@ def test_page_size_cap(client: TestClient, monkeypatch):
     assert "page size" in r.json()["detail"].lower()
 
 
+def test_page_size_rejects_parameter_pollution(client: TestClient, monkeypatch):
+    """FastAPI binds the last duplicate; middleware must reject any oversize value."""
+    monkeypatch.setenv("MAX_PAGE_SIZE", "10")
+    auth = _signup(client, "pagepoll@t.com")
+    r = client.get("/api/customers?limit=1&limit=999999", headers=auth)
+    assert r.status_code == 400
+    assert "page size" in r.json()["detail"].lower()
+
+
+def test_upload_path_requires_boundary(monkeypatch):
+    """``/api/backup`` must not treat ``/api/backups`` as an upload."""
+    from services.request_hardening import _is_upload_path, max_request_body_bytes, max_upload_body_bytes, _ceiling_for
+
+    assert _is_upload_path("/api/backup") is True
+    assert _is_upload_path("/api/backup/export") is True
+    assert _is_upload_path("/api/backups") is False
+    assert _is_upload_path("/api/agent") is True
+    assert _is_upload_path("/api/agency") is False
+    assert _ceiling_for("/api/backups") == max_request_body_bytes()
+    assert _ceiling_for("/api/backup") == max_upload_body_bytes()
+
+
 def test_query_string_cap(client: TestClient, monkeypatch):
     monkeypatch.setenv("MAX_QUERY_STRING_BYTES", "32")
     r = client.get("/api/customers?" + ("q=" + "a" * 100))
@@ -346,6 +368,54 @@ def test_progressive_captcha_on_login(client: TestClient, monkeypatch):
         data={"username": "prog@t.com", "password": "wrong", "captcha_token": "good"},
     )
     assert r.status_code == 401
+    # public-config reports required_now so the UI can mount the widget
+    cfg = client.get("/api/security/public-config").json()["captcha"]
+    assert cfg["required_now"] is True
+    assert cfg["after_failures"] == 2
+
+
+def test_successful_login_does_not_trip_progressive_captcha(client: TestClient, monkeypatch):
+    """Shared-NAT successes must not permanently force CAPTCHA."""
+    monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "test-site")
+    monkeypatch.setenv("CAPTCHA_AFTER_FAILURES", "2")
+    monkeypatch.setenv("CAPTCHA_ALWAYS", "false")
+    monkeypatch.setattr(
+        "services.bot_protection.verify_captcha",
+        lambda token, remoteip=None: token == "good",
+    )
+    client.post("/api/auth/signup", json={
+        "email": "ok@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+        "captcha_token": "good",
+    })
+    for _ in range(3):
+        r = client.post(
+            "/api/auth/login",
+            data={"username": "ok@t.com", "password": "password123"},
+        )
+        assert r.status_code == 200, r.text
+    # Still under progressive threshold — no CAPTCHA on a fresh wrong password
+    r = client.post("/api/auth/login", data={"username": "ok@t.com", "password": "wrong"})
+    assert r.status_code == 401
+    assert client.get("/api/security/public-config").json()["captcha"]["required_now"] is False
+
+
+def test_captcha_not_enforced_without_site_key(client: TestClient, monkeypatch):
+    """Secret-only config must not soft-lock clients that cannot render a widget."""
+    monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
+    monkeypatch.delenv("TURNSTILE_SITE_KEY", raising=False)
+    monkeypatch.setenv("CAPTCHA_AFTER_FAILURES", "1")
+    monkeypatch.setenv("CAPTCHA_ALWAYS", "true")
+    r = client.post("/api/auth/signup", json={
+        "email": "nosite@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    })
+    assert r.status_code == 200, r.text
+    cfg = client.get("/api/security/public-config").json()["captcha"]
+    assert cfg["provider"] is None
+    assert cfg["site_key"] is None
+    assert cfg["required_on_signup"] is False
 
 
 def test_public_config_exposes_site_key_only(client: TestClient, monkeypatch):
@@ -356,6 +426,7 @@ def test_public_config_exposes_site_key_only(client: TestClient, monkeypatch):
     body = r.json()
     assert body["captcha"]["provider"] == "turnstile"
     assert body["captcha"]["site_key"] == "site-public"
+    assert "required_now" in body["captcha"]
     assert "sekrit" not in r.text
 
 

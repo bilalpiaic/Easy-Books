@@ -69,15 +69,32 @@ def captcha_after_failures() -> int:
         return 3
 
 
-def public_config() -> dict[str, Any]:
+def public_config(
+    *,
+    session: Session | None = None,
+    ip: str | None = None,
+) -> dict[str, Any]:
+    """Public CAPTCHA config for the auth UI.
+
+    When ``session`` + ``ip`` are supplied, ``required_now`` reflects whether
+    the progressive gate is already tripped for that client — so login /
+    forgot-password can mount the widget *before* the next POST fails.
+    """
     provider = captcha_provider()
+    site_key = captcha_site_key() if provider else None
+    configured = bool(provider and captcha_secret() and site_key)
     return {
         "captcha": {
-            "provider": provider,
-            "site_key": captcha_site_key() if provider else None,
+            "provider": provider if site_key else None,
+            "site_key": site_key,
             "always": _flag("CAPTCHA_ALWAYS"),
             "after_failures": captcha_after_failures(),
-            "required_on_signup": bool(provider and captcha_secret()),
+            "required_on_signup": configured,
+            "required_now": (
+                captcha_required_for("login", session=session, ip=ip)
+                if configured and session is not None and ip
+                else False
+            ),
         }
     }
 
@@ -122,12 +139,18 @@ def verify_captcha(token: str | None, *, remoteip: str | None = None) -> bool:
 
 
 def recent_login_failures(session: Session, ip: str) -> int:
+    """Count recent *failed* login attempts for progressive CAPTCHA.
+
+    Successful logins (``failed=False``) are excluded so shared NAT traffic
+    does not permanently trip the bot gate for everyone on that IP.
+    """
     window = int(_env("CAPTCHA_FAILURE_WINDOW_SEC") or "900")  # 15 min
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=window)
     return int(
         session.exec(
             select(func.count(LoginAttempt.id)).where(
                 LoginAttempt.ip == ip,
+                LoginAttempt.failed == True,  # noqa: E712
                 LoginAttempt.attempted_at >= cutoff,
             )
         ).one()
@@ -144,8 +167,11 @@ def captcha_required_for(
     """Whether this surface must present a CAPTCHA right now.
 
     ``surface``: signup | login | forgot_password
+
+    Requires a public site key as well as a secret — otherwise the UI cannot
+    render a widget and progressive enforcement would soft-lock the IP.
     """
-    if not captcha_provider() or not captcha_secret():
+    if not captcha_provider() or not captcha_secret() or not captcha_site_key():
         return False
     if surface == "signup":
         return True

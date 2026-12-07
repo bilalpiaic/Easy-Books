@@ -69,8 +69,13 @@ def _canonical_api_path(path: str) -> str:
 
 
 def _is_upload_path(path: str) -> bool:
+    """True only for exact upload roots or their path children.
+
+    Requires a ``/`` boundary so ``/api/backup`` does not match ``/api/backups``
+    and ``/api/agent`` does not match ``/api/agency``.
+    """
     canon = _canonical_api_path(path)
-    return any(canon == p or canon.startswith(p + "/") or canon.startswith(p) for p in _UPLOAD_PREFIXES)
+    return any(canon == p or canon.startswith(p + "/") for p in _UPLOAD_PREFIXES)
 
 
 def _ceiling_for(path: str) -> int:
@@ -136,13 +141,16 @@ class RequestHardeningMiddleware(BaseHTTPMiddleware):
             )
 
         # Pagination cap — reject absurd limit= values before they hit SQL.
+        # Check *every* duplicate: Starlette/FastAPI bind the last value via
+        # QueryParams.get, while parse_qs lists all; taking only [0] let
+        # ``?limit=1&limit=999999`` bypass the ceiling.
         if "limit=" in query:
             try:
                 from urllib.parse import parse_qs
                 limits = parse_qs(query).get("limit", [])
-                if limits:
-                    lim = int(limits[0])
-                    page_max = max_page_size()
+                page_max = max_page_size()
+                for raw_lim in limits:
+                    lim = int(raw_lim)
                     if page_max > 0 and lim > page_max:
                         security_event(
                             "page_size_rejected",

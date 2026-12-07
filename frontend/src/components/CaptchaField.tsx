@@ -14,6 +14,14 @@ export type CaptchaConfig = {
   always?: boolean
   after_failures?: number
   required_on_signup?: boolean
+  /** Progressive gate already tripped for this client IP. */
+  required_now?: boolean
+}
+
+/** Whether login / forgot-password should mount the widget right now. */
+export function captchaVisibleForAuth(cfg: CaptchaConfig | null | undefined): boolean {
+  if (!cfg?.provider || !cfg.site_key) return false
+  return !!(cfg.always || cfg.required_now)
 }
 
 declare global {

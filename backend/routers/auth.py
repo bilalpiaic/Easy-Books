@@ -201,8 +201,25 @@ def _throttle(session: Session, request: Request) -> None:
             detail="Too many login attempts. Wait a minute and try again.",
             headers={"Retry-After": str(window)},
         )
-    session.add(LoginAttempt(ip=ip))
+    session.add(LoginAttempt(ip=ip, failed=True))
     session.flush()
+
+
+def _mark_login_success(session: Session, request: Request) -> None:
+    """Flip the latest LoginAttempt for this IP to failed=False.
+
+    Progressive CAPTCHA only counts ``failed=True`` rows, so successful
+    auth on a shared NAT must not keep the bot gate permanently tripped.
+    """
+    ip = client_ip(request)
+    row = session.exec(
+        select(LoginAttempt)
+        .where(LoginAttempt.ip == ip)
+        .order_by(LoginAttempt.id.desc())  # type: ignore[arg-type]
+    ).first()
+    if row is not None and row.failed:
+        row.failed = False
+        session.add(row)
 
 
 _VALID_MODELS = {"simple", "services", "trader", "manufacturing", "telecom_franchise"}
@@ -328,6 +345,7 @@ def login(
             status_code=403,
             detail="This account has been deactivated. Contact an administrator.",
         )
+    _mark_login_success(session, request)
     user.last_login_at = datetime.now(timezone.utc)
     session.add(user)
     session.commit()

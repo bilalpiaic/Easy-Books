@@ -96,8 +96,17 @@ Off-switches (desktop debugging):
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET` | unset | Cloudflare Turnstile |
 | `HCAPTCHA_SITE_KEY` / `HCAPTCHA_SECRET` | unset | Alternative to Turnstile |
 | `CAPTCHA_ALWAYS` | `false` | Require CAPTCHA on login + forgot even with zero failures |
-| `CAPTCHA_AFTER_FAILURES` | `3` | Progressive: require after N recent login attempts from IP |
+| `CAPTCHA_AFTER_FAILURES` | `3` | Progressive: require after N recent *failed* logins from IP |
 | `CAPTCHA_FAILURE_WINDOW_SEC` | `900` | Window for progressive count |
+
+Both site key **and** secret are required before CAPTCHA is enforced (otherwise the
+UI cannot render a widget). `GET /api/security/public-config` exposes
+`captcha.required_now` when the progressive gate is already tripped for the
+caller IP so `/login` and `/forgot-password` can mount the widget before the
+next POST. Successful logins flip `LoginAttempt.failed=false` so shared-NAT
+successes do not permanently trip the gate. Upload body ceilings apply only to
+exact upload roots / children (`/api/backup` ≠ `/api/backups`). `MAX_PAGE_SIZE`
+rejects **every** duplicate `limit=` value (FastAPI binds the last).
 
 Frontend reads `GET /api/security/public-config` (site key only — never the secret).
 
