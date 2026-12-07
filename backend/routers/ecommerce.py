@@ -88,6 +88,14 @@ def connect_store(user: WriteUserDep, session: SessionDep, body: ConnectIn):
     if provider == "daraz" and not domain:
         domain = "api.daraz.pk"
 
+    # SSRF gate: https + public DNS only (mock.local is offline and exempt).
+    if provider != "mock":
+        from services.safe_fetch import SafeFetchError, validate_shop_domain
+        try:
+            domain = validate_shop_domain(domain)
+        except SafeFetchError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     token = body.access_token or ""
     if provider == "mock" and not token:
         token = "mock-token"

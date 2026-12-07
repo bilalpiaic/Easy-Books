@@ -61,7 +61,7 @@ def test_practice_dashboard_isolates_per_client():
     acme_tid = _signup(client, "acct@firm.test", "Acme")
     beta_tid = _signup(client, "owner@beta.test", "Beta Co")
 
-    # Attach accountant to Beta
+    # Attach accountant to Beta (consent required)
     beta_tok = _login(client, "owner@beta.test")
     r = client.post(
         "/api/users/invites",
@@ -69,6 +69,14 @@ def test_practice_dashboard_isolates_per_client():
         json={"email": "acct@firm.test", "role": "accountant"},
     )
     assert r.status_code in (200, 201), r.text
+    token = r.json()["token"]
+    client.cookies.clear()
+    acc = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": "password123", "full_name": "Tester"},
+    )
+    assert acc.status_code == 200, acc.text
+    client.cookies.clear()
 
     # Seed an open invoice on Acme
     acme_tok = _login(client, "acct@firm.test")
@@ -189,12 +197,21 @@ def test_practice_members_requires_admin_membership():
     _signup(client, "viewer-home@t.test", "Home")
     _signup(client, "owner-b@t.test", "Other")
     other_tok = _login(client, "owner-b@t.test")
-    # Attach as viewer
-    client.post(
+    # Attach as viewer (consent required)
+    inv = client.post(
         "/api/users/invites",
         headers=_hdr(other_tok),
         json={"email": "viewer-home@t.test", "role": "viewer"},
     )
+    assert inv.status_code in (200, 201), inv.text
+    token = inv.json()["token"]
+    client.cookies.clear()
+    acc = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": "password123", "full_name": "Tester"},
+    )
+    assert acc.status_code == 200, acc.text
+    client.cookies.clear()
     home_tok = _login(client, "viewer-home@t.test")
     tenants = client.get("/api/auth/tenants", headers=_hdr(home_tok)).json()["items"]
     other = next(t for t in tenants if t["role"] == "viewer")

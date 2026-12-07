@@ -233,10 +233,15 @@ def test_vendor_portal_bills_and_statement(client: TestClient):
 def test_create_draft_invoice_tool_registered_and_works(client: TestClient):
     assert "create_draft_invoice" in TOOL_REGISTRY
     from services.ai_agents import AGENTS
+    from services.ai_pending_writes import clear_all
+    from services.ai_tools import confirm_pending_write
+
     assert "create_draft_invoice" in AGENTS["sales"].tools
     assert "create_draft_invoice" in AGENTS["data_entry"].tools
 
+    clear_all()
     auth = _auth(client, "ai-inv@co.test")
+    client.post("/api/modules/ai_assistant/install", headers=auth)
     r = client.post("/api/customers", headers=auth, json={"name": "AI Cust"})
     cust_id = r.json()["id"]
     session, user = _user_session(client, "ai-inv@co.test")
@@ -253,7 +258,11 @@ def test_create_draft_invoice_tool_registered_and_works(client: TestClient):
     )
     data = json.loads(text)
     assert is_error is False, data
-    assert data.get("ok") is True
-    assert data.get("invoice_id")
-    assert data.get("number")
+    # Writes are proposal-only until explicit confirm (#H1/#H2).
+    assert data.get("needs_confirmation") is True
+    assert data.get("action_id")
+    applied = confirm_pending_write(session, user, data["action_id"])
+    assert applied.get("ok") is True
+    assert applied.get("invoice_id")
+    assert applied.get("number")
     session.close()

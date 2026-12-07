@@ -3,14 +3,14 @@
 Uses Admin REST ``/orders.json`` and ``/products.json``. When credentials are
 missing or the remote call fails, raises ``RuntimeError`` so sync marks error.
 Live HTTP is opt-in; unit tests use the mock provider.
+
+Outbound fetches go through ``services.safe_fetch`` (https + public DNS only;
+no response-body echo).
 """
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -20,6 +20,7 @@ from models_ecommerce import EcommerceConnection
 from services.ecommerce_providers.base import (
     NormalizedLine, NormalizedOrder, NormalizedProduct,
 )
+from services.safe_fetch import SafeFetchError, assert_safe_https_url, safe_json
 
 
 def _d(v: Any) -> Decimal:
@@ -36,33 +37,30 @@ class ShopifyProvider:
         domain = (connection.shop_domain or "").strip().rstrip("/")
         if not domain:
             raise RuntimeError("Shopify shop_domain is required (e.g. mystore.myshopify.com)")
-        if not domain.startswith("http"):
-            domain = f"https://{domain}"
-        return f"{domain}/admin/api/2024-07"
+        try:
+            root = assert_safe_https_url(domain)
+        except SafeFetchError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return f"{root}/admin/api/2024-07"
 
     def _get(self, connection: EcommerceConnection, path: str, params: dict | None = None) -> dict:
         if not (connection.access_token or "").strip():
             raise RuntimeError("Shopify access_token is required")
         url = f"{self._base(connection)}{path}"
         if params:
-            url = f"{url}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "X-Shopify-Access-Token": connection.access_token,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            method="GET",
-        )
+            from urllib.parse import urlencode
+            url = f"{url}?{urlencode(params)}"
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Shopify HTTP {exc.code}: {body}") from exc
-        except Exception as exc:
-            raise RuntimeError(f"Shopify request failed: {exc}") from exc
+            return safe_json(
+                url,
+                headers={
+                    "X-Shopify-Access-Token": connection.access_token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+            )
+        except SafeFetchError as exc:
+            raise RuntimeError(f"Shopify {exc}") from exc
 
     def list_orders(
         self,
@@ -130,24 +128,19 @@ class ShopifyProvider:
         if not (connection.access_token or "").strip():
             raise RuntimeError("Shopify access_token is required")
         url = f"{self._base(connection)}{path}"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "X-Shopify-Access-Token": connection.access_token,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Shopify HTTP {exc.code}: {body}") from exc
-        except Exception as exc:
-            raise RuntimeError(f"Shopify request failed: {exc}") from exc
+            return safe_json(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "X-Shopify-Access-Token": connection.access_token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+        except SafeFetchError as exc:
+            raise RuntimeError(f"Shopify {exc}") from exc
 
     def push_stock(
         self,
@@ -157,14 +150,9 @@ class ShopifyProvider:
         external_product_id: str,
         qty: Decimal,
     ) -> None:
-        """Push on-hand qty via Inventory Levels API (#305).
-
-        Resolves inventory_item_id from the product, then sets available qty
-        at the first active location (or ``location_id`` stored in api_secret
-        as JSON ``{"location_id": N}``).
-        """
+        """Push on-hand qty via Inventory Levels API (#305)."""
         if (connection.access_token or "").strip().lower() in ("", "sandbox", "test"):
-            return  # offline / test tokens — treat as accepted push
+            return
 
         product = self._get(connection, f"/products/{external_product_id}.json")
         variants = (product.get("product") or {}).get("variants") or []

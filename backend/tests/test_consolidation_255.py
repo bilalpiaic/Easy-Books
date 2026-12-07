@@ -50,14 +50,22 @@ def _post_jv(client, headers, jv_date, entries, description="consol test"):
     return r.json()
 
 
-def _attach(client, owner_tok: str, email: str, role: str = "accountant"):
+def _attach(client, owner_tok: str, email: str, role: str = "accountant", password: str = "pw12345678"):
     r = client.post(
         "/api/users/invites",
         headers=_hdr(owner_tok),
         json={"email": email, "role": role},
     )
     assert r.status_code in (200, 201), r.text
-    assert r.json().get("attached") is True
+    body = r.json()
+    assert body.get("attached") is False
+    token = body["token"]
+    acc = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": password, "full_name": email},
+    )
+    assert acc.status_code == 200, acc.text
+    client.cookies.clear()
 
 
 def _setup_group(client: TestClient):
@@ -218,11 +226,8 @@ def test_locked_period_blocks_accountant_allows_owner(client: TestClient):
         "full_name": "Acct",
         "company_name": "OtherCo",
     })
-    # Attach accountant to HoldCo
-    inv = client.post("/api/users/invites", headers=_hdr(hold_tok), json={
-        "email": "acct@consol.test", "role": "accountant",
-    })
-    assert inv.status_code in (200, 201), inv.text
+    # Attach accountant to HoldCo (consent required)
+    _attach(client, hold_tok, "acct@consol.test", "accountant")
 
     # Switch accountant into HoldCo
     acct_tok = _login(client, "acct@consol.test")

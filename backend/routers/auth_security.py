@@ -158,13 +158,63 @@ def totp_verify(body: TotpVerify, session: SessionDep, response: Response):
     return _issue_full_token(user, response)
 
 
+def _microsoft_allowed_tenants() -> set[str]:
+    """Entra tenant IDs permitted for Microsoft SSO.
+
+    Microsoft SSO stays off unless MICROSOFT_TENANT_ID and/or
+    MICROSOFT_ALLOWED_TENANTS is configured — /common/ alone is unsafe
+    because any Entra tenant can assert arbitrary email claims (#C3).
+    """
+    raw = []
+    single = os.environ.get("MICROSOFT_TENANT_ID", "").strip()
+    if single:
+        raw.append(single)
+    multi = os.environ.get("MICROSOFT_ALLOWED_TENANTS", "").strip()
+    if multi:
+        raw.extend(p.strip() for p in multi.split(",") if p.strip())
+    return {t.lower() for t in raw}
+
+
+def _microsoft_sso_enabled() -> bool:
+    return bool(
+        os.environ.get("MICROSOFT_CLIENT_ID", "").strip()
+        and os.environ.get("MICROSOFT_CLIENT_SECRET", "").strip()
+        and _microsoft_allowed_tenants()
+    )
+
+
+def _microsoft_authority() -> str:
+    """Prefer a single-tenant authority when only one tid is configured."""
+    allowed = _microsoft_allowed_tenants()
+    single = os.environ.get("MICROSOFT_TENANT_ID", "").strip()
+    if single:
+        return f"https://login.microsoftonline.com/{single}"
+    if len(allowed) == 1:
+        return f"https://login.microsoftonline.com/{next(iter(allowed))}"
+    return "https://login.microsoftonline.com/common"
+
+
+def _unverified_jwt_claims(token: str) -> dict:
+    """Decode a JWT payload without signature verification (claim extraction)."""
+    import base64
+
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return {}
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        return _json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+    except Exception:
+        return {}
+
+
 @auth_router.get("/oauth/providers")
 def oauth_providers():
     return {
         "google": bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
-        "microsoft": bool(
-            os.environ.get("MICROSOFT_CLIENT_ID") and os.environ.get("MICROSOFT_CLIENT_SECRET")
-        ),
+        # Microsoft requires an allowlisted Entra tenant — credentials alone
+        # are not enough (blocks email-claim takeover via foreign tenants).
+        "microsoft": _microsoft_sso_enabled(),
         "demo_login": demo_login_allowed(),
         "demo_trial": trial_info(),
     }
@@ -212,7 +262,9 @@ def oauth_google_callback(
         timeout=15.0,
     )
     token_resp.raise_for_status()
-    access = token_resp.json().get("access_token")
+    tokens = token_resp.json()
+    access = tokens.get("access_token")
+    id_claims = _unverified_jwt_claims(tokens.get("id_token") or "")
     info = httpx.get(
         "https://www.googleapis.com/oauth2/v2/userinfo",
         headers={"Authorization": f"Bearer {access}"},
@@ -220,14 +272,29 @@ def oauth_google_callback(
     )
     info.raise_for_status()
     profile = info.json()
-    return _finish_oauth(session, response, "google", profile.get("id"), profile.get("email"), profile.get("name"))
+    sub = id_claims.get("sub") or profile.get("id")
+    email = profile.get("email")
+    # Google marks verified emails; refuse unverified claims.
+    verified = profile.get("verified_email")
+    if verified is None:
+        verified = id_claims.get("email_verified")
+    if email and verified is False:
+        raise HTTPException(403, "Google email is not verified")
+    return _finish_oauth(
+        session, response, "google", sub, email, profile.get("name"),
+        email_verified=bool(verified) if verified is not None else True,
+    )
 
 
 @auth_router.get("/oauth/microsoft")
 def oauth_microsoft_start():
+    if not _microsoft_sso_enabled():
+        raise HTTPException(
+            503,
+            "Microsoft OAuth not configured (set MICROSOFT_CLIENT_ID/SECRET and "
+            "MICROSOFT_TENANT_ID or MICROSOFT_ALLOWED_TENANTS)",
+        )
     cid = os.environ.get("MICROSOFT_CLIENT_ID", "").strip()
-    if not cid:
-        raise HTTPException(503, "Microsoft OAuth not configured")
     params = urlencode({
         "client_id": cid,
         "response_type": "code",
@@ -236,19 +303,19 @@ def oauth_microsoft_start():
         "scope": "openid email profile User.Read",
     })
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(
-        f"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?{params}"
-    )
+    return RedirectResponse(f"{_microsoft_authority()}/oauth2/v2.0/authorize?{params}")
 
 
 @auth_router.get("/oauth/microsoft/callback")
 def oauth_microsoft_callback(
     session: SessionDep, response: Response, code: Optional[str] = None
 ):
+    if not _microsoft_sso_enabled():
+        raise HTTPException(503, "Microsoft OAuth not configured")
     if not code:
         raise HTTPException(400, "Missing code")
     token_resp = httpx.post(
-        "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        f"{_microsoft_authority()}/oauth2/v2.0/token",
         data={
             "code": code,
             "client_id": os.environ["MICROSOFT_CLIENT_ID"],
@@ -259,7 +326,20 @@ def oauth_microsoft_callback(
         timeout=15.0,
     )
     token_resp.raise_for_status()
-    access = token_resp.json().get("access_token")
+    tokens = token_resp.json()
+    access = tokens.get("access_token")
+    id_claims = _unverified_jwt_claims(tokens.get("id_token") or "")
+    # Prefer immutable oid+tid from the ID token; fall back to access token.
+    if not id_claims.get("oid") or not id_claims.get("tid"):
+        id_claims = {**_unverified_jwt_claims(access or ""), **id_claims}
+    tid = str(id_claims.get("tid") or "").lower()
+    oid = str(id_claims.get("oid") or "").strip()
+    if not tid or not oid:
+        raise HTTPException(400, "Microsoft token missing oid/tid claims")
+    allowed = _microsoft_allowed_tenants()
+    if tid not in allowed:
+        raise HTTPException(403, "Microsoft tenant is not allowlisted for SSO")
+
     info = httpx.get(
         "https://graph.microsoft.com/v1.0/me",
         headers={"Authorization": f"Bearer {access}"},
@@ -267,27 +347,68 @@ def oauth_microsoft_callback(
     )
     info.raise_for_status()
     profile = info.json()
-    email = profile.get("mail") or profile.get("userPrincipalName")
+    email = (
+        id_claims.get("email")
+        or id_claims.get("preferred_username")
+        or profile.get("mail")
+        or profile.get("userPrincipalName")
+    )
+    # Immutable identity key: tid:oid (never email alone).
+    sub = f"{tid}:{oid}"
     return _finish_oauth(
-        session, response, "microsoft", profile.get("id"), email, profile.get("displayName")
+        session, response, "microsoft", sub, email, profile.get("displayName"),
+        email_verified=True,  # Entra sign-in implies org-verified identity
     )
 
 
-def _finish_oauth(session, response, provider, sub, email, full_name):
+def _finish_oauth(
+    session,
+    response,
+    provider,
+    sub,
+    email,
+    full_name,
+    *,
+    email_verified: bool = False,
+):
     from fastapi.responses import RedirectResponse
     from auth import get_password_hash
 
+    if not sub:
+        raise HTTPException(400, "OAuth provider did not return a stable subject id")
     if not email:
         raise HTTPException(400, "OAuth provider did not return an email")
-    user = session.exec(select(User).where(User.email == email)).first()
-    if not user:
+    email = str(email).strip().lower()
+    sub = str(sub)
+
+    # 1) Prefer immutable provider subject — never email alone (#C3).
+    user = session.exec(
+        select(User).where(
+            User.oauth_provider == provider,
+            User.oauth_sub == sub,
+        )
+    ).first()
+
+    if user is None:
+        existing = session.exec(select(User).where(User.email == email)).first()
+        if existing:
+            # Refuse auto-link: an attacker who controls an email claim must
+            # not inherit an existing local account. Link SSO from a logged-in
+            # session (future) or have an admin provision the binding.
+            raise HTTPException(
+                403,
+                "An account with this email already exists. Sign in with your "
+                "password, then link SSO from account settings — automatic "
+                "linking by email is disabled.",
+            )
         if os.environ.get("ALLOW_SSO_SIGNUP", "false").lower() != "true":
             raise HTTPException(403, "No account for this email; SSO signup disabled")
+        if not email_verified:
+            raise HTTPException(403, "SSO email is not verified")
         from services.signup_policy import signup_denied_detail
         denied = signup_denied_detail(session, email)
         if denied:
             raise HTTPException(403, denied)
-        # Create a personal tenant for first-time SSO
         tenant = Tenant(name=f"{full_name or email}'s Company")
         session.add(tenant)
         session.commit()
@@ -301,14 +422,18 @@ def _finish_oauth(session, response, provider, sub, email, full_name):
             tenant_id=tenant.id,
             role="owner",
             oauth_provider=provider,
-            oauth_sub=str(sub) if sub else None,
+            oauth_sub=sub,
         )
         session.add(user)
         session.commit()
         session.refresh(user)
     else:
-        user.oauth_provider = provider
-        user.oauth_sub = str(sub) if sub else user.oauth_sub
+        # Bound identity — refresh login stamp; do not rebind by email.
+        if user.email.lower() != email and email_verified:
+            # Keep email in sync only for already-linked identities.
+            clash = session.exec(select(User).where(User.email == email)).first()
+            if clash is None or clash.id == user.id:
+                user.email = email
         user.last_login_at = utc_now()
         session.add(user)
         session.commit()

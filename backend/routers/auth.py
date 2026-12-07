@@ -734,8 +734,8 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
     """Public — materialises an active User from a pending invite and logs
     them in (sets the same cookies as /login).
 
-    If the email already has an account, attaching a membership is handled by
-    POST /api/users/invites (immediate attach) — accept-invite is for new users.
+    Existing accounts must prove ownership with their current password before
+    a membership is created (consent gate for cross-company invites).
     """
     invite = session.exec(select(UserInvite).where(UserInvite.token == data.token)).first()
     if invite is None or invite.accepted_at is not None or invite.expires_at < datetime.utcnow():
@@ -758,8 +758,9 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
         )
         invite.accepted_at = datetime.utcnow()
         session.add(invite)
-        existing.tenant_id = invite.tenant_id
-        existing.role = invite.role
+        # Keep the user's current active tenant — joining another company is
+        # consent to a membership, not a forced context switch. They can use
+        # the client switcher afterward (same as the old silent-attach UX).
         existing.last_login_at = datetime.utcnow()
         session.add(existing)
         session.commit()
@@ -771,6 +772,8 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
         return {
             "access_token": token, "token_type": "bearer",
             "role": existing.role, "csrf_token": csrf, "attached": True,
+            "joined_tenant_id": invite.tenant_id,
+            "joined_role": invite.role,
         }
 
     user = User(

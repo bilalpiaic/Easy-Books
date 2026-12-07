@@ -40,14 +40,22 @@ def _hdr(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _attach(client, owner_tok: str, email: str, role: str = "accountant"):
+def _attach(client, owner_tok: str, email: str, role: str = "accountant", password: str = "pw12345678"):
     r = client.post(
         "/api/users/invites",
         headers=_hdr(owner_tok),
         json={"email": email, "role": role},
     )
     assert r.status_code in (200, 201), r.text
-    assert r.json().get("attached") is True
+    body = r.json()
+    assert body.get("attached") is False
+    token = body["token"]
+    acc = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": password, "full_name": email},
+    )
+    assert acc.status_code == 200, acc.text
+    client.cookies.clear()
 
 
 def _setup_group(client: TestClient):

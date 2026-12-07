@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Send, Loader2, KeyRound, ChevronDown } from "lucide-react"
 import { apiFetch } from "@/lib/api"
-import { streamChat } from "@/lib/aiStream"
+import { streamChat, type PendingActionEvent } from "@/lib/aiStream"
 import ChatMarkdown from "./ChatMarkdown"
 import AiModelKeyPanel from "./AiModelKeyPanel"
 
@@ -12,6 +12,11 @@ interface Message {
   role: "user" | "assistant"
   content: string
   model?: string | null
+}
+
+interface PendingWrite extends PendingActionEvent {
+  status: "pending" | "confirming" | "done" | "dismissed" | "error"
+  resultNote?: string
 }
 
 interface ModelInfo {
@@ -48,6 +53,7 @@ const QUICK_PROMPTS = [
 
 export default function ChatCore({ sessionId, models, className, onFirstMessageSent, onModelsRefresh }: ChatCoreProps) {
   const [messages, setMessages] = useState<Message[]>([])
+  const [pendingWrites, setPendingWrites] = useState<PendingWrite[]>([])
   const [loadingHistory, setLoadingHistory] = useState(true)
   const [input, setInput] = useState("")
   const [sending, setSending] = useState(false)
@@ -80,6 +86,7 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
     setError(null)
     setStreamingText(null)
     setToolLabel(null)
+    setPendingWrites([])
     streamingRef.current = ""
     apiFetch<Message[]>(`/api/ai/sessions/${sessionId}/messages`)
       .then(rows => {
@@ -103,7 +110,44 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [messages, streamingText, toolLabel, loadingHistory])
+  }, [messages, streamingText, toolLabel, loadingHistory, pendingWrites])
+
+  const confirmPendingWrite = async (actionId: string) => {
+    setPendingWrites(prev =>
+      prev.map(p => (p.action_id === actionId ? { ...p, status: "confirming" } : p)),
+    )
+    try {
+      const result = await apiFetch<Record<string, unknown>>("/api/ai/confirm-write", {
+        method: "POST",
+        body: JSON.stringify({ action_id: actionId }),
+      })
+      if (!mountedRef.current) return
+      const note =
+        typeof result.number === "string"
+          ? `Applied — invoice ${result.number}`
+          : typeof result.email === "string"
+            ? `Applied — email set to ${result.email}`
+            : "Applied successfully."
+      setPendingWrites(prev =>
+        prev.map(p =>
+          p.action_id === actionId ? { ...p, status: "done", resultNote: note } : p,
+        ),
+      )
+    } catch (err: unknown) {
+      if (!mountedRef.current) return
+      setPendingWrites(prev =>
+        prev.map(p =>
+          p.action_id === actionId
+            ? {
+                ...p,
+                status: "error",
+                resultNote: err instanceof Error ? err.message : "Confirm failed",
+              }
+            : p,
+        ),
+      )
+    }
+  }
 
   // Auto-grow the composer up to max-h-24 (the Tailwind class caps the pixel
   // height we set here and overflow-y-auto takes over beyond it) — rows={1}
@@ -166,6 +210,13 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
           onStage: label => {
             if (!mountedRef.current) return
             setToolLabel(label)
+          },
+          onPendingAction: action => {
+            if (!mountedRef.current) return
+            setPendingWrites(prev => {
+              if (prev.some(p => p.action_id === action.action_id)) return prev
+              return [...prev, { ...action, status: "pending" }]
+            })
           },
           onDone: (_sid, messageId, reply) => {
             if (!mountedRef.current) return
@@ -298,6 +349,49 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
           </div>
         )}
       </div>
+
+      {pendingWrites.filter(p => p.status === "pending" || p.status === "confirming" || p.status === "error").length > 0 && (
+        <div className="shrink-0 mx-3 mb-2 space-y-2">
+          {pendingWrites
+            .filter(p => p.status === "pending" || p.status === "confirming" || p.status === "error")
+            .map(p => (
+              <div
+                key={p.action_id}
+                className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950"
+              >
+                <p className="font-medium mb-1">Confirm AI write: {p.tool}</p>
+                <p className="opacity-80 mb-2">{p.message}</p>
+                {p.status === "error" && p.resultNote && (
+                  <p className="text-red-700 mb-2">{p.resultNote}</p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={p.status === "confirming"}
+                    onClick={() => confirmPendingWrite(p.action_id)}
+                    className="px-2.5 py-1 rounded-lg bg-[var(--primary)] text-white disabled:opacity-50"
+                  >
+                    {p.status === "confirming" ? "Applying…" : "Confirm"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={p.status === "confirming"}
+                    onClick={() =>
+                      setPendingWrites(prev =>
+                        prev.map(x =>
+                          x.action_id === p.action_id ? { ...x, status: "dismissed" } : x,
+                        ),
+                      )
+                    }
+                    className="px-2.5 py-1 rounded-lg border border-amber-300 bg-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
 
       {error && (
         <div className="shrink-0 mx-3 mb-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">

@@ -172,7 +172,8 @@ def update_template(
             raise HTTPException(400, "label is required")
         row.label = label.strip()
     if html is not None:
-        row.html = html
+        from services.pdf_url_fetcher import sanitize_print_html
+        row.html = sanitize_print_html(html)
     if is_default is True:
         _clear_defaults(session, user.tenant_id, row.entity, keep_id=row.id)
         row.is_default = True
@@ -218,7 +219,8 @@ def html_for_pdf(session: Session, tenant_id: int, entity: str) -> Optional[str]
         )
     ).first()
     if row and row.html:
-        return row.html
+        from services.pdf_url_fetcher import sanitize_print_html
+        return sanitize_print_html(row.html)
     return None
 
 
