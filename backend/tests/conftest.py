@@ -58,12 +58,24 @@ def _clear_global_rate_limit():
     (unlike tenant/user ids, which restart at 1 in each test's fresh
     in-memory DB but don't help here) — without clearing, unauthenticated
     request counts leak across every test in the whole suite."""
-    from services.rate_limit import _AUTH_BUCKETS, _ANON_BUCKETS
+    from services.rate_limit import (
+        _AUTH_BUCKETS, _ANON_BUCKETS, _PATH_BUCKETS, _IP_AUTH_BUCKETS,
+    )
+    from services.sliding_window import reset_memory
+    from services.ai_budget import reset_budgets
     _AUTH_BUCKETS.clear()
     _ANON_BUCKETS.clear()
+    _PATH_BUCKETS.clear()
+    _IP_AUTH_BUCKETS.clear()
+    reset_memory()
+    reset_budgets()
     yield
     _AUTH_BUCKETS.clear()
     _ANON_BUCKETS.clear()
+    _PATH_BUCKETS.clear()
+    _IP_AUTH_BUCKETS.clear()
+    reset_memory()
+    reset_budgets()
 
 
 @pytest.fixture(name="client")

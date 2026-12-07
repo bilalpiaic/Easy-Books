@@ -1,9 +1,18 @@
-"""Global rate-limiting middleware.
+"""Global + path-specific rate-limiting middleware.
 
 Sliding-window limiter: Redis when REDIS_URL is set (shared across replicas),
-in-memory fallback for desktop. Redis errors fail open (#427). Login keeps
-its own DB-backed throttle.
+in-memory fallback for desktop. Redis errors fail open (#427).
+
+``RATE_LIMIT_ENABLED=false`` (or ``0``/``off``/``no``) disables every
+middleware check — intended for offline desktop debugging. Defaults stay on;
+generous ceilings mean normal desktop use never trips them.
+
+Login keeps its own DB-backed throttle (LoginAttempt). The global unauth
+bucket does **not** count login (so a login spray cannot starve other anon
+routes, and vice versa); a dedicated path rule still caps login/IP.
 """
+from __future__ import annotations
+
 import os
 from collections import defaultdict, deque
 
@@ -14,24 +23,72 @@ from starlette.responses import JSONResponse
 
 from auth import ALGORITHM, SECRET_KEY
 from services.client_ip import client_ip
-from services.sliding_window import allow
+from services.security_log import security_event
+from services.sliding_window import allow_info
 
 _WINDOW_SECONDS = 60
 
-# /api/auth/login already has its own DB-backed throttle (LoginAttempt,
-# correct across workers) — counting it here too would only be redundant,
-# not additive, so it's exempted rather than double-throttled.
-_EXEMPT_PATHS = {
-    "/api/auth/login", "/api/v1/auth/login",
-    "/docs", "/openapi.json", "/api/version",
-    "/api/health", "/api/health/live", "/api/health/ready",
+# Probe endpoints stay exempt so orchestrators never 429 themselves.
+_PROBE_EXEMPT = {
+    "/api/health/live",
+    "/api/health/ready",
+    "/docs",
+    "/openapi.json",
+    "/api/version",
+}
+
+# Paths counted only by their dedicated rule (not the general anon/auth bucket).
+_SKIP_GENERAL = {
+    "/api/auth/login",
+    "/api/v1/auth/login",
+    "/api/auth/signup",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+    "/api/auth/accept-invite",
+    "/api/auth/totp/verify",
 }
 
 
-def _exempt(path: str) -> bool:
-    if path in _EXEMPT_PATHS:
-        return True
-    return path.startswith("/api/health")
+# (match, methods|None, env, default_per_min)
+# match: exact path, or prefix ending with /
+_PATH_RULES: list[tuple[str, set[str] | None, str, int]] = [
+    ("/api/auth/login", {"POST"}, "RATE_LIMIT_LOGIN_PER_MIN", 20),
+    ("/api/v1/auth/login", {"POST"}, "RATE_LIMIT_LOGIN_PER_MIN", 20),
+    ("/api/auth/signup", {"POST"}, "RATE_LIMIT_SIGNUP_PER_MIN", 5),
+    ("/api/auth/forgot-password", {"POST"}, "RATE_LIMIT_FORGOT_PASSWORD_PER_MIN", 5),
+    ("/api/auth/reset-password", {"POST"}, "RATE_LIMIT_RESET_PASSWORD_PER_MIN", 10),
+    ("/api/auth/accept-invite", {"POST"}, "RATE_LIMIT_ACCEPT_INVITE_PER_MIN", 10),
+    ("/api/auth/totp/verify", {"POST"}, "RATE_LIMIT_TOTP_PER_MIN", 10),
+    ("/api/auth/totp/enable", {"POST"}, "RATE_LIMIT_TOTP_PER_MIN", 10),
+    ("/api/ai/chat", {"POST"}, "RATE_LIMIT_AI_CHAT_PER_MIN", 30),
+    ("/api/portal/", None, "RATE_LIMIT_PORTAL_PER_MIN", 60),
+    ("/api/health", None, "RATE_LIMIT_HEALTH_PER_MIN", 120),
+]
+
+
+_AUTH_BUCKETS: dict[tuple, deque] = defaultdict(deque)
+_ANON_BUCKETS: dict[object, deque] = defaultdict(deque)
+_PATH_BUCKETS: dict[tuple, deque] = defaultdict(deque)
+_IP_AUTH_BUCKETS: dict[object, deque] = defaultdict(deque)
+
+
+def rate_limit_enabled() -> bool:
+    raw = (os.environ.get("RATE_LIMIT_ENABLED") or "true").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _exempt_probe(path: str) -> bool:
+    return path in _PROBE_EXEMPT or path.startswith("/api/health/live") or path.startswith("/api/health/ready")
 
 
 def _resolve_identity(request: Request) -> tuple[str, object]:
@@ -55,26 +112,118 @@ def _resolve_identity(request: Request) -> tuple[str, object]:
     return "anon", client_ip(request)
 
 
-_AUTH_BUCKETS: dict[tuple, deque] = defaultdict(deque)
-_ANON_BUCKETS: dict[object, deque] = defaultdict(deque)
+def _match_path_rules(path: str, method: str) -> list[tuple[str, int]]:
+    """Return list of (scope_key, limit) for matching path rules."""
+    matched: list[tuple[str, int]] = []
+    method_u = method.upper()
+    for match, methods, env_name, default in _PATH_RULES:
+        if methods is not None and method_u not in methods:
+            continue
+        if match.endswith("/"):
+            ok = path.startswith(match) or path == match.rstrip("/")
+        else:
+            ok = path == match
+        if not ok:
+            continue
+        matched.append((f"path:{match}:{method_u}", _int_env(env_name, default)))
+    return matched
+
+
+def _deny(detail: str, retry_after: int, *, path: str, kind: str, key, limit: int) -> JSONResponse:
+    retry = max(1, int(retry_after or _WINDOW_SECONDS))
+    security_event(
+        "rate_limited",
+        path=path,
+        kind=kind,
+        limit=limit,
+        retry_after=retry,
+        # key may be IP string or (tenant, sub) — stringify coarsely
+        identity=str(key)[:120],
+    )
+    return JSONResponse(
+        {"detail": detail},
+        status_code=429,
+        headers={"Retry-After": str(retry)},
+    )
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        if _exempt(request.url.path):
+        if not rate_limit_enabled():
+            return await call_next(request)
+
+        path = request.url.path
+        if _exempt_probe(path):
+            return await call_next(request)
+
+        ip = client_ip(request)
+
+        # ── Path-specific stricter limits (keyed by IP) ─────────────────
+        for scope, limit in _match_path_rules(path, request.method):
+            ok, retry = allow_info(
+                scope, ip, limit=limit, window=_WINDOW_SECONDS, memory=_PATH_BUCKETS,
+            )
+            if not ok:
+                return _deny(
+                    f"Rate limit exceeded ({limit}/minute for this endpoint). Try again shortly.",
+                    retry,
+                    path=path,
+                    kind="path",
+                    key=ip,
+                    limit=limit,
+                )
+
+        # Surfaces with dedicated path rules skip the general anon/auth buckets
+        # so a drained global bucket cannot starve login/health/portal.
+        if (
+            path in _SKIP_GENERAL
+            or path.startswith("/api/portal/")
+            or path == "/api/health"
+            or path.startswith("/api/health/")
+        ):
             return await call_next(request)
 
         kind, key = _resolve_identity(request)
         if kind == "auth":
-            limit = int(os.environ.get("RATE_LIMIT_AUTHENTICATED_PER_MIN", "1000"))
-            memory = _AUTH_BUCKETS
-        else:
-            limit = int(os.environ.get("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "100"))
-            memory = _ANON_BUCKETS
-
-        if not allow(kind, key, limit=limit, window=_WINDOW_SECONDS, memory=memory):
-            return JSONResponse(
-                {"detail": f"Rate limit exceeded ({limit}/minute). Try again shortly."},
-                status_code=429,
+            limit = _int_env("RATE_LIMIT_AUTHENTICATED_PER_MIN", 1000)
+            ok, retry = allow_info(
+                "auth", key, limit=limit, window=_WINDOW_SECONDS, memory=_AUTH_BUCKETS,
             )
+            if not ok:
+                return _deny(
+                    f"Rate limit exceeded ({limit}/minute). Try again shortly.",
+                    retry,
+                    path=path,
+                    kind="auth",
+                    key=key,
+                    limit=limit,
+                )
+            # Dual limit: also cap by IP so a stolen cookie spray is bounded.
+            ip_limit = _int_env("RATE_LIMIT_AUTH_IP_PER_MIN", 2000)
+            ok_ip, retry_ip = allow_info(
+                "auth_ip", ip, limit=ip_limit, window=_WINDOW_SECONDS, memory=_IP_AUTH_BUCKETS,
+            )
+            if not ok_ip:
+                return _deny(
+                    f"Rate limit exceeded ({ip_limit}/minute per IP). Try again shortly.",
+                    retry_ip,
+                    path=path,
+                    kind="auth_ip",
+                    key=ip,
+                    limit=ip_limit,
+                )
+        else:
+            limit = _int_env("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", 100)
+            ok, retry = allow_info(
+                "anon", key, limit=limit, window=_WINDOW_SECONDS, memory=_ANON_BUCKETS,
+            )
+            if not ok:
+                return _deny(
+                    f"Rate limit exceeded ({limit}/minute). Try again shortly.",
+                    retry,
+                    path=path,
+                    kind="anon",
+                    key=key,
+                    limit=limit,
+                )
         return await call_next(request)

@@ -1,0 +1,254 @@
+"""DDoS / abuse hardening — rate limits, AI budgets, request size, captcha gates."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+
+def _signup(client, email):
+    client.post("/api/auth/signup", json={
+        "email": email, "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    })
+    r = client.post("/api/auth/login", data={"username": email, "password": "password123"})
+    client.cookies.clear()
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_rate_limit_returns_retry_after(client: TestClient, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "2")
+    client.get("/api/customers")
+    client.get("/api/customers")
+    r = client.get("/api/customers")
+    assert r.status_code == 429
+    assert r.headers.get("Retry-After")
+    assert int(r.headers["Retry-After"]) >= 1
+
+
+def test_rate_limit_disabled_off_switch(client: TestClient, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")
+    assert client.get("/api/customers").status_code == 401
+    assert client.get("/api/customers").status_code == 401  # not 429
+
+
+def test_signup_path_limit(client: TestClient, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_SIGNUP_PER_MIN", "2")
+    payload = {
+        "email": "a@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    }
+    assert client.post("/api/auth/signup", json={**payload, "email": "s1@t.com"}).status_code in (200, 400, 403)
+    assert client.post("/api/auth/signup", json={**payload, "email": "s2@t.com"}).status_code in (200, 400, 403)
+    r = client.post("/api/auth/signup", json={**payload, "email": "s3@t.com"})
+    assert r.status_code == 429
+    assert r.headers.get("Retry-After")
+
+
+def test_login_path_limit_independent_of_anon_bucket(client: TestClient, monkeypatch):
+    """Login uses its dedicated path rule + DB throttle, not the anon bucket."""
+    monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")
+    monkeypatch.setenv("RATE_LIMIT_LOGIN_PER_MIN", "5")
+    client.post("/api/auth/signup", json={
+        "email": "lp@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    })
+    # Exhaust anon bucket
+    assert client.get("/api/customers").status_code == 401
+    assert client.get("/api/customers").status_code == 429
+    # Login still reaches the handler
+    r = client.post("/api/auth/login", data={"username": "lp@t.com", "password": "wrong"})
+    assert r.status_code == 401
+
+
+def test_request_body_too_large(client: TestClient, monkeypatch):
+    auth = _signup(client, "body@t.com")
+    monkeypatch.setenv("MAX_REQUEST_BODY_BYTES", "64")
+    r = client.post(
+        "/api/customers",
+        headers={**auth, "Content-Length": "9999"},
+        content=b"x" * 100,
+    )
+    assert r.status_code == 413
+
+
+def test_page_size_cap(client: TestClient, monkeypatch):
+    monkeypatch.setenv("MAX_PAGE_SIZE", "10")
+    auth = _signup(client, "page@t.com")
+    r = client.get("/api/customers?limit=50", headers=auth)
+    assert r.status_code == 400
+    assert "page size" in r.json()["detail"].lower()
+
+
+def test_query_string_cap(client: TestClient, monkeypatch):
+    monkeypatch.setenv("MAX_QUERY_STRING_BYTES", "32")
+    r = client.get("/api/customers?" + ("q=" + "a" * 100))
+    assert r.status_code == 414
+
+
+def test_ai_daily_budget_trips(client: TestClient, monkeypatch):
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_DAY", "2")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_DAY", "1000")
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_MONTH", "1000")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_MONTH", "1000")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_MONTH", "0")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+
+    auth = _signup(client, "aibudget@t.com")
+    assert client.post("/api/modules/ai_assistant/install", headers=auth).status_code in (200, 201)
+    sid = client.post("/api/ai/sessions", headers=auth, json={}).json()["id"]
+    client.patch("/api/settings", headers=auth, json={"ai_rate_limit_per_hour": "100"})
+
+    class _Msg:
+        def __init__(self, content):
+            self.content = content
+            self.tool_calls = None
+
+    class _Choice:
+        def __init__(self, content):
+            self.message = _Msg(content)
+            self.delta = type("D", (), {"content": content, "tool_calls": None})()
+            self.finish_reason = "stop"
+
+    class _Comp:
+        def __init__(self, content):
+            self.choices = [_Choice(content)]
+
+    async def fake_acompletion(**kwargs):
+        if kwargs.get("stream"):
+            async def gen():
+                yield _Comp("ok")
+            return gen()
+        # triage / reviewer
+        return _Comp("general")
+
+    monkeypatch.setattr("routers.ai_chat.litellm.acompletion", fake_acompletion)
+
+    for _ in range(2):
+        with client.stream(
+            "POST", "/api/ai/chat", headers=auth,
+            json={"session_id": sid, "message": "hello"},
+        ) as r:
+            assert r.status_code == 200, r.read()
+            list(r.iter_lines())
+
+    r = client.post(
+        "/api/ai/chat",
+        headers=auth,
+        json={"session_id": sid, "message": "hello again"},
+    )
+    assert r.status_code == 429, r.text
+    body = r.json()["detail"]
+    assert body["error"] == "ai_budget_exceeded"
+    assert r.headers.get("Retry-After")
+
+
+def test_ai_budgets_off_switch(client: TestClient, monkeypatch):
+    monkeypatch.setenv("AI_BUDGETS_ENABLED", "false")
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_DAY", "1")
+    from services.ai_budget import check_and_consume
+    # Would trip if enabled
+    check_and_consume(tenant_id=1, user_id=1, message="x")
+    check_and_consume(tenant_id=1, user_id=1, message="x")
+    out = check_and_consume(tenant_id=1, user_id=1, message="x")
+    assert out.get("enabled") is False
+
+
+def test_ai_budget_unit_trips(monkeypatch):
+    from fastapi import HTTPException
+    from services.ai_budget import check_and_consume, reset_budgets
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_DAY", "1")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_DAY", "0")
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_MONTH", "0")
+    reset_budgets()
+    check_and_consume(tenant_id=3, user_id=3, message="hi")
+    try:
+        check_and_consume(tenant_id=3, user_id=3, message="hi")
+        assert False, "expected HTTPException"
+    except HTTPException as exc:
+        assert exc.status_code == 429
+        assert exc.detail["error"] == "ai_budget_exceeded"
+        assert exc.headers.get("Retry-After")
+
+
+def test_captcha_required_on_signup_when_configured(client: TestClient, monkeypatch):
+    monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "test-site")
+    monkeypatch.setattr(
+        "services.bot_protection.verify_captcha",
+        lambda token, remoteip=None: token == "good",
+    )
+    bad = client.post("/api/auth/signup", json={
+        "email": "cap1@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+    })
+    assert bad.status_code == 403
+    good = client.post("/api/auth/signup", json={
+        "email": "cap2@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+        "captcha_token": "good",
+    })
+    assert good.status_code == 200, good.text
+
+
+def test_progressive_captcha_on_login(client: TestClient, monkeypatch):
+    monkeypatch.setenv("TURNSTILE_SECRET", "test-secret")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "test-site")
+    monkeypatch.setenv("CAPTCHA_AFTER_FAILURES", "2")
+    monkeypatch.setenv("CAPTCHA_ALWAYS", "false")
+    monkeypatch.setattr(
+        "services.bot_protection.verify_captcha",
+        lambda token, remoteip=None: token == "good",
+    )
+    client.post("/api/auth/signup", json={
+        "email": "prog@t.com", "password": "password123",
+        "full_name": "U", "company_name": "Co", "business_model": "simple",
+        "captcha_token": "good",
+    })
+    # First failure: under threshold → 401
+    r = client.post("/api/auth/login", data={"username": "prog@t.com", "password": "wrong"})
+    assert r.status_code == 401
+    # Second attempt: LoginAttempt count reaches threshold → CAPTCHA required
+    r = client.post("/api/auth/login", data={"username": "prog@t.com", "password": "wrong"})
+    assert r.status_code == 403
+    assert "CAPTCHA" in r.json()["detail"]
+    # With valid captcha, reaches credential check
+    r = client.post(
+        "/api/auth/login",
+        data={"username": "prog@t.com", "password": "wrong", "captcha_token": "good"},
+    )
+    assert r.status_code == 401
+
+
+def test_public_config_exposes_site_key_only(client: TestClient, monkeypatch):
+    monkeypatch.setenv("TURNSTILE_SECRET", "sekrit")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "site-public")
+    r = client.get("/api/security/public-config")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["captcha"]["provider"] == "turnstile"
+    assert body["captcha"]["site_key"] == "site-public"
+    assert "sekrit" not in r.text
+
+
+def test_consume_budget_resets_via_clear(monkeypatch):
+    from services.ai_budget import check_and_consume, reset_budgets
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_DAY", "1")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_DAY", "0")
+    monkeypatch.setenv("AI_USER_REQUESTS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_TENANT_REQUESTS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_DAY", "0")
+    monkeypatch.setenv("AI_USER_TOKENS_PER_MONTH", "0")
+    monkeypatch.setenv("AI_TENANT_TOKENS_PER_MONTH", "0")
+    reset_budgets()
+    check_and_consume(tenant_id=9, user_id=9, message="a")
+    reset_budgets()
+    check_and_consume(tenant_id=9, user_id=9, message="a")  # should not raise

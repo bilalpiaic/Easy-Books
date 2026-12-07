@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError, jwt
@@ -63,6 +63,21 @@ CSRF_COOKIE_NAME = "eb_csrf"
 # are still served until scripts.migrate_storage copies them.
 _UPLOAD_ROOT = Path(os.environ.get("UPLOAD_ROOT", "uploads")).resolve()
 _AVATAR_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+def _login_attempt_window_sec() -> int:
+    try:
+        return max(1, int(os.environ.get("LOGIN_ATTEMPT_WINDOW_SEC", "60")))
+    except ValueError:
+        return 60
+
+
+def _login_attempt_max() -> int:
+    try:
+        return max(1, int(os.environ.get("LOGIN_ATTEMPT_MAX", "10")))
+    except ValueError:
+        return 10
+
+
+# Module-level aliases kept for older tests / docs that import the constants.
 _LOGIN_ATTEMPT_WINDOW_SEC = 60
 _LOGIN_ATTEMPT_MAX = 10
 # Kept as an alias for tests that still clear the legacy in-memory dict.
@@ -160,7 +175,9 @@ def _throttle(session: Session, request: Request) -> None:
     because state is in the DB, not a process-local dict.
     """
     ip = client_ip(request)
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=_LOGIN_ATTEMPT_WINDOW_SEC)
+    window = _login_attempt_window_sec()
+    max_attempts = _login_attempt_max()
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=window)
     # Prune
     old = session.exec(
         select(LoginAttempt).where(LoginAttempt.attempted_at < cutoff)
@@ -176,10 +193,13 @@ def _throttle(session: Session, request: Request) -> None:
             LoginAttempt.attempted_at >= cutoff,
         )
     ).one()
-    if count >= _LOGIN_ATTEMPT_MAX:
+    if count >= max_attempts:
+        from services.security_log import security_event
+        security_event("login_throttled", ip=ip, limit=max_attempts, window_sec=window)
         raise HTTPException(
             status_code=429,
             detail="Too many login attempts. Wait a minute and try again.",
+            headers={"Retry-After": str(window)},
         )
     session.add(LoginAttempt(ip=ip))
     session.flush()
@@ -195,12 +215,15 @@ class UserSignup(BaseModel):
     company_name: str
     business_model: Optional[str] = "simple"
     turnstile_token: Optional[str] = None
+    captcha_token: Optional[str] = None  # alias; Turnstile or hCaptcha
 
 
 @router.post("/signup")
 def signup(data: UserSignup, session: SessionDep, response: Response):
     from services.signup_policy import signup_denied_detail
-    denied = signup_denied_detail(session, data.email, data.turnstile_token)
+    denied = signup_denied_detail(
+        session, data.email, data.captcha_token or data.turnstile_token,
+    )
     if denied:
         raise HTTPException(status_code=403, detail=denied)
     existing = session.exec(select(User).where(User.email == data.email)).first()
@@ -256,11 +279,31 @@ def login(
     response: Response,
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
+    captcha_token: Optional[str] = Form(None),
+    turnstile_token: Optional[str] = Form(None),
 ):
+    """Optional CAPTCHA via form fields ``captcha_token`` / ``turnstile_token``
+    or header ``X-Captcha-Token``. Progressive: required after N failures when
+    a Turnstile/hCaptcha secret is configured (see ``bot_protection``)."""
+    raw_token = (
+        captcha_token
+        or turnstile_token
+        or request.headers.get("x-captcha-token")
+    )
     _throttle(session, request)
     # Commit the throttle row even if credentials fail, so brute-force
     # attempts count toward the limit.
     session.commit()
+
+    from services.bot_protection import enforce_captcha
+    denied = enforce_captcha(
+        "login",
+        raw_token,
+        session=session,
+        ip=client_ip(request),
+    )
+    if denied:
+        raise HTTPException(status_code=403, detail=denied)
 
     user = session.exec(select(User).where(User.email == form_data.username)).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
@@ -565,6 +608,8 @@ def change_password(data: PasswordChange, session: SessionDep, user: CurrentUser
 
 class ForgotPasswordIn(BaseModel):
     email: str
+    captcha_token: Optional[str] = None
+    turnstile_token: Optional[str] = None
 
 
 class ResetPasswordIn(BaseModel):
@@ -597,9 +642,17 @@ def _throttle_reset(session: Session, request: Request, email_key: str) -> None:
             )
         ).one()
     if ip_count >= _RESET_MAX_PER_IP or email_count >= _RESET_MAX_PER_EMAIL:
+        from services.security_log import security_event
+        security_event(
+            "forgot_password_throttled",
+            ip=ip,
+            ip_count=int(ip_count or 0),
+            email_count=int(email_count or 0),
+        )
         raise HTTPException(
             status_code=429,
             detail="Too many reset requests. Wait a few minutes and try again.",
+            headers={"Retry-After": str(_RESET_WINDOW_SEC)},
         )
     session.add(PasswordResetAttempt(ip=ip, email_key=email_key))
     session.commit()
@@ -618,6 +671,15 @@ def _lookup_reset_token(session: Session, raw: str) -> PasswordResetToken | None
 @router.post("/forgot-password")
 def forgot_password(data: ForgotPasswordIn, session: SessionDep, request: Request):
     """Always 200 with generic copy — do not leak whether the email exists."""
+    from services.bot_protection import enforce_captcha
+    denied = enforce_captcha(
+        "forgot_password",
+        data.captcha_token or data.turnstile_token or request.headers.get("x-captcha-token"),
+        session=session,
+        ip=client_ip(request),
+    )
+    if denied:
+        raise HTTPException(status_code=403, detail=denied)
     email_key = (data.email or "").strip().lower()
     _throttle_reset(session, request, email_key)
 

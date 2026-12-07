@@ -69,9 +69,20 @@ from .common import AdminUserDep, CurrentUserDep, SessionDep
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
+# Defaults — overridable via AI_MAX_STEPS / AI_MAX_MESSAGE_CHARS (ai_budget).
 MAX_STEPS = 6
 MAX_HISTORY = 20          # history turns kept per request (cost guard)
 MAX_MESSAGE_CHARS = 4000  # per-message length cap (cost guard)
+
+
+def _max_steps() -> int:
+    from services.ai_budget import max_tool_steps
+    return max_tool_steps()
+
+
+def _max_message_chars() -> int:
+    from services.ai_budget import max_message_chars
+    return max_message_chars()
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -237,7 +248,14 @@ def _check_rate_limit(session, user) -> None:
     from services.sliding_window import allow
     ident = (user.tenant_id, user.id)
     if not allow("ai", ident, limit=limit, window=3600, memory=_RATE):
-        used = len(_RATE.get(ident, ()))
+        from services.security_log import security_event
+        used = len(_RATE.get(("ai", ident), ())) or limit
+        security_event(
+            "ai_hourly_quota_exceeded",
+            tenant_id=user.tenant_id,
+            user_id=user.id,
+            limit=limit,
+        )
         raise HTTPException(
             status_code=429,
             detail={
@@ -247,6 +265,7 @@ def _check_rate_limit(session, user) -> None:
                 "limit": limit,
                 "plan": tenant.plan if tenant else "free",
             },
+            headers={"Retry-After": "3600"},
         )
 
 
@@ -641,8 +660,9 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
     _require_ai_module(session, user)
     chat_session = _get_session_or_404(session, user, body.session_id)
 
-    if len(body.message) > MAX_MESSAGE_CHARS:
-        raise HTTPException(400, f"Message too long (max {MAX_MESSAGE_CHARS} characters).")
+    msg_cap = _max_message_chars()
+    if len(body.message) > msg_cap:
+        raise HTTPException(400, f"Message too long (max {msg_cap} characters).")
 
     providers = configured_providers(session, user.tenant_id)
     if not providers:
@@ -658,6 +678,12 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
         raise HTTPException(400, str(exc))
 
     _check_rate_limit(session, user)
+    from services.ai_budget import check_and_consume
+    check_and_consume(
+        tenant_id=user.tenant_id,
+        user_id=user.id,
+        message=body.message,
+    )
 
     # Server-side history (last MAX_HISTORY turns), then persist the new user msg.
     history_rows = session.exec(
@@ -720,6 +746,7 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
                 litellm_model=litellm_model, api_key=api_key, api_base=api_base,
                 opencode_username=local_user,
                 yield_tokens=False,
+                max_steps=_max_steps(),
             ):
                 if ev["type"] == "_loop_result":
                     loop_text = ev["text"]
@@ -812,7 +839,42 @@ async def ai_chat(body: ChatRequest, session: SessionDep, user: CurrentUserDep):
                 "detail": detail,
             })
 
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    async def timed_stream():
+        """Enforce AI_REQUEST_TIMEOUT_SEC wall-clock budget on the whole turn."""
+        import asyncio
+        import time as _time
+        from services.ai_budget import request_timeout_sec
+        timeout = request_timeout_sec()
+        if timeout <= 0:
+            async for chunk in stream():
+                yield chunk
+            return
+        deadline = _time.monotonic() + timeout
+        agen = stream()
+        try:
+            while True:
+                remaining = deadline - _time.monotonic()
+                if remaining <= 0:
+                    yield _sse({
+                        "type": "error",
+                        "detail": f"AI request timed out after {int(timeout)}s.",
+                    })
+                    return
+                try:
+                    chunk = await asyncio.wait_for(agen.__anext__(), timeout=remaining)
+                except StopAsyncIteration:
+                    return
+                except asyncio.TimeoutError:
+                    yield _sse({
+                        "type": "error",
+                        "detail": f"AI request timed out after {int(timeout)}s.",
+                    })
+                    return
+                yield chunk
+        finally:
+            await agen.aclose()
+
+    return StreamingResponse(timed_stream(), media_type="text/event-stream")
 
 
 @router.get("/models")

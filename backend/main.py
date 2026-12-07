@@ -37,6 +37,7 @@ from routers import (
     paddle, account_data,
     compliance, devices,
     license as license_api,
+    security_public,
 )
 from routers.pra import pra_router
 from routers.uae_einvoice import uae_router
@@ -57,6 +58,7 @@ from services.csrf import CsrfMiddleware
 from services.frontend_origin import parse_frontend_origins
 from services.idempotency import IdempotencyMiddleware
 from services.rate_limit import RateLimitMiddleware
+from services.request_hardening import RequestHardeningMiddleware
 
 
 def _run_overdue_sweep_once() -> None:
@@ -226,15 +228,14 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Easy-Books API", lifespan=lifespan)
 
-# Middleware ordering: rate limiting runs first (outermost), then CSRF, then
-# idempotency, then CORS. Starlette wraps in reverse-add order, so
-# add_middleware last → runs first on the request path. Rate limiting goes
-# first so an over-limit request is rejected before any CSRF/idempotency
-# work happens; CSRF still rejects before the idempotency cache is
-# consulted.
+# Middleware ordering (Starlette wraps in reverse-add order — last added
+# runs first on the request path):
+#   request hardening (body/query/page-size) → rate limit → CSRF → idempotency → CORS
+# Hardening + rate limiting reject cheap before CSRF/idempotency work.
 app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(CsrfMiddleware)
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestHardeningMiddleware)
 
 _allowed_origins = parse_frontend_origins()
 app.add_middleware(
@@ -541,6 +542,7 @@ _ROUTERS = [
     ops_tenants.router,
     paddle.router,
     account_data.router,
+    security_public.router,
 ]
 
 # Health is mounted once (no /api/v1 duplicate) — load balancers + Caddy probe it.

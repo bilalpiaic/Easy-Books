@@ -1,19 +1,21 @@
 """Public signup gates (#430 invite-only, #432 open-signup preflight).
 
 Unset ``SIGNUP_ENABLED`` is on in dev/test and off in production. Turning it
-on in production requires Turnstile, email verification, SMTP, and a
+on in production requires Turnstile/hCaptcha, email verification, SMTP, and a
 disposable-domain block. SSO signup uses the same gate.
+
+CAPTCHA verification is delegated to ``services.bot_protection`` so login /
+forgot-password can share the same provider wiring.
 """
 from __future__ import annotations
 
-import json
 import os
-import urllib.request
 from datetime import datetime, timezone
 
 from sqlmodel import Session, func, select
 
 from models import User
+from services.bot_protection import captcha_secret, enforce_captcha, verify_captcha
 from services.security_policy import is_production
 
 _DISPOSABLE = {
@@ -42,8 +44,8 @@ def signup_preflight_gaps() -> list[str]:
     if not is_production():
         return []
     gaps: list[str] = []
-    if not (os.environ.get("TURNSTILE_SECRET") or "").strip():
-        gaps.append("Turnstile")
+    if not captcha_secret():
+        gaps.append("Turnstile/hCaptcha")
     if not _flag("SIGNUP_EMAIL_VERIFICATION"):
         gaps.append("email verification")
     if not (os.environ.get("SMTP_HOST") or "").strip():
@@ -79,15 +81,22 @@ def signup_denied_detail(session: Session, email: str, turnstile_token: str | No
         ).one()
         if int(n or 0) >= cap:
             return "Daily signup cap reached"
-    secret = (os.environ.get("TURNSTILE_SECRET") or "").strip()
-    if secret and not verify_turnstile(secret, turnstile_token or ""):
-        return "Turnstile verification failed"
+    denied = enforce_captcha("signup", turnstile_token, session=session)
+    if denied:
+        return denied
     return None
 
 
 def verify_turnstile(secret: str, token: str) -> bool:
+    """Back-compat wrapper — prefers the shared bot_protection verifier."""
     if not token:
         return False
+    # If caller passed an explicit secret, temporarily honour TURNSTILE_SECRET
+    # semantics via verify_captcha when env matches; otherwise do a one-shot.
+    if (os.environ.get("TURNSTILE_SECRET") or "").strip() == secret:
+        return verify_captcha(token)
+    import json
+    import urllib.request
     body = json.dumps({"secret": secret, "response": token}).encode()
     req = urllib.request.Request(
         "https://challenges.cloudflare.com/turnstile/v0/siteverify",
