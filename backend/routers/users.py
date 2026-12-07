@@ -81,6 +81,56 @@ def _get_member(session, user_id: int, tenant_id: int) -> tuple[User, TenantMemb
     return u, m
 
 
+def _membership_count(session, user_id: int) -> int:
+    return len(
+        session.exec(
+            select(TenantMembership).where(TenantMembership.user_id == user_id)
+        ).all()
+    )
+
+
+def _revoke_company_access(
+    session,
+    *,
+    target: User,
+    membership: TenantMembership,
+    actor_tenant_id: int,
+) -> dict:
+    """Remove this company's access without locking the user out elsewhere.
+
+    Multi-company users: delete only this tenant's membership (and switch
+    their active tenant if needed). Single-company users: soft-deactivate
+    ``User.is_active`` (legacy behaviour).
+    """
+    other = session.exec(
+        select(TenantMembership).where(
+            TenantMembership.user_id == target.id,
+            TenantMembership.tenant_id != actor_tenant_id,
+        )
+    ).all()
+    if other:
+        session.delete(membership)
+        if target.tenant_id == actor_tenant_id:
+            # Keep login working on a remaining company.
+            nxt = other[0]
+            target.tenant_id = nxt.tenant_id
+            target.role = nxt.role
+            session.add(target)
+        session.commit()
+        session.refresh(target)
+        return {
+            **_serialize(target),
+            "revoked_membership": True,
+            "removed_from_tenant_id": actor_tenant_id,
+        }
+
+    target.is_active = False
+    session.add(target)
+    session.commit()
+    session.refresh(target)
+    return _serialize(target, role=membership.role)
+
+
 def _create_pending_invite(
     session,
     *,
@@ -260,16 +310,33 @@ def update_user(user_id: int, data: UserUpdate, session: SessionDep, actor: Admi
         if target.tenant_id == actor.tenant_id:
             target.role = data.role
 
-    if data.is_active is not None and data.is_active != target.is_active:
-        if target.id == actor.id:
+    if data.is_active is not None:
+        if target.id == actor.id and data.is_active is False:
             raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
         if (
-            not data.is_active
+            data.is_active is False
             and membership.role == "owner"
             and active_owner_count(session, actor.tenant_id) <= 1
         ):
             raise HTTPException(status_code=400, detail="Cannot deactivate the last active owner")
-        target.is_active = data.is_active
+        if data.is_active is False:
+            # Multi-company: revoke this membership only (never User.is_active).
+            return _revoke_company_access(
+                session,
+                target=target,
+                membership=membership,
+                actor_tenant_id=actor.tenant_id,
+            )
+        # Reactivate is only meaningful for single-company soft-deactivated users.
+        if _membership_count(session, target.id) > 1:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Cannot change global active status for a user who belongs to "
+                    "another company; invite them again if they left this company"
+                ),
+            )
+        target.is_active = True
 
     session.add(target)
     session.commit()
@@ -314,17 +381,24 @@ def reset_password(user_id: int, session: SessionDep, actor: AdminUserDep):
 
 @router.delete("/{user_id}", status_code=200)
 def deactivate_user(user_id: int, session: SessionDep, actor: AdminUserDep):
-    """Soft-delete: deactivate the member. Hard deletion is avoided because
-    audit-log and document rows reference the user id."""
+    """Revoke this company's access to the user.
+
+    Single-company: soft-deactivate ``User.is_active``. Multi-company: remove
+    only this tenant's membership so other companies keep working (#C1).
+    Hard deletion is avoided because audit-log and document rows reference
+    the user id.
+    """
     target, membership = _get_member(session, user_id, actor.tenant_id)
     if target.id == actor.id:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
     if membership.role == "owner" and active_owner_count(session, actor.tenant_id) <= 1:
         raise HTTPException(status_code=400, detail="Cannot deactivate the last active owner")
-    target.is_active = False
-    session.add(target)
-    session.commit()
-    return _serialize(target, role=membership.role)
+    return _revoke_company_access(
+        session,
+        target=target,
+        membership=membership,
+        actor_tenant_id=actor.tenant_id,
+    )
 
 
 # ── Invites ───────────────────────────────────────────────────────────────────

@@ -233,6 +233,104 @@ def test_c1_accept_invite_existing_user_no_session_even_with_totp(client: TestCl
     assert "access_token" not in login.json()
 
 
+def test_c1_admin_cannot_globally_deactivate_multi_tenant_user(client: TestClient):
+    """After invite accept, company B must not set User.is_active=False globally."""
+    _signup(client, "home@c1deact.test", "Home Co")
+    _signup(client, "other@c1deact.test", "Other Co")
+    other = _login(client, "other@c1deact.test")
+    client.post(
+        "/api/users/invites",
+        headers=_hdr(other),
+        json={"email": "home@c1deact.test", "role": "viewer"},
+    )
+    token = _pending_invite_token(client, "home@c1deact.test")
+    client.cookies.clear()
+    assert client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": "password123", "full_name": "Home"},
+    ).status_code == 200
+
+    with Session(client.app.state.engine) as s:
+        home = s.exec(select(User).where(User.email == "home@c1deact.test")).one()
+        home_id = home.id
+        home_tenant = home.tenant_id
+
+    # Other Co admin tries DELETE (soft deactivate)
+    r = client.delete(f"/api/users/{home_id}", headers=_hdr(other))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body.get("revoked_membership") is True or body.get("is_active") is True
+
+    with Session(client.app.state.engine) as s:
+        home = s.get(User, home_id)
+        assert home is not None
+        assert home.is_active is True  # still loginable for Home Co
+        # Membership on Other Co is gone
+        other_user = s.exec(select(User).where(User.email == "other@c1deact.test")).one()
+        remaining = s.exec(
+            select(TenantMembership).where(
+                TenantMembership.user_id == home_id,
+                TenantMembership.tenant_id == other_user.tenant_id,
+            )
+        ).first()
+        assert remaining is None
+        # Home membership remains
+        home_m = s.exec(
+            select(TenantMembership).where(
+                TenantMembership.user_id == home_id,
+                TenantMembership.tenant_id == home_tenant,
+            )
+        ).first()
+        assert home_m is not None
+
+    # Login still works
+    login = client.post(
+        "/api/auth/login",
+        data={"username": "home@c1deact.test", "password": "password123"},
+    )
+    assert login.status_code == 200
+    assert "access_token" in login.json()
+
+    # PATCH is_active=false also revokes membership only (re-invite first)
+    other = _login(client, "other@c1deact.test")
+    client.post(
+        "/api/users/invites",
+        headers=_hdr(other),
+        json={"email": "home@c1deact.test", "role": "viewer"},
+    )
+    token = _pending_invite_token(client, "home@c1deact.test")
+    client.cookies.clear()
+    client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": "password123", "full_name": "Home"},
+    )
+    other = _login(client, "other@c1deact.test")
+    r = client.patch(
+        f"/api/users/{home_id}",
+        headers=_hdr(other),
+        json={"is_active": False},
+    )
+    assert r.status_code == 200, r.text
+    with Session(client.app.state.engine) as s:
+        assert s.get(User, home_id).is_active is True
+
+
+def test_c1_single_tenant_deactivate_still_works(client: TestClient):
+    _signup(client, "solo@c1deact2.test", "Solo Co")
+    owner = _login(client, "solo@c1deact2.test")
+    r = client.post(
+        "/api/users",
+        headers=_hdr(owner),
+        json={"email": "clerk@c1deact2.test", "full_name": "Clerk", "role": "viewer"},
+    )
+    assert r.status_code == 201, r.text
+    clerk_id = r.json()["id"]
+    d = client.delete(f"/api/users/{clerk_id}", headers=_hdr(owner))
+    assert d.status_code == 200, d.text
+    with Session(client.app.state.engine) as s:
+        assert s.get(User, clerk_id).is_active is False
+
+
 def test_c1_single_tenant_admin_reset_still_works(client: TestClient):
     _signup(client, "owner@c1solo.test", "Solo Co")
     owner = _login(client, "owner@c1solo.test")
