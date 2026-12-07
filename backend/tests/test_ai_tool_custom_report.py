@@ -225,4 +225,7 @@ def test_general_agent_runs_custom_report_end_to_end(client: TestClient, monkeyp
     # back into the specialist loop as a tool message.
     tool_msg = next(m for m in captured[1] if m["role"] == "tool")
     result = json.loads(tool_msg["content"])
-    assert result["rows"] == [{"name": "Acme"}]
+    # Tool messages are wrapped as untrusted envelopes for the model.
+    assert result.get("untrusted_data") is True
+    payload = result.get("payload") or result
+    assert payload["rows"] == [{"name": "Acme"}]

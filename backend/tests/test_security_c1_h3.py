@@ -707,6 +707,26 @@ def test_h3_safe_fetch_pins_dns_against_rebinding():
     assert resolutions["n"] == 1
 
 
+def test_h3_safe_fetch_blocks_cgnat_on_pin_path():
+    """Pin path must share ssrf blocklist — CGNAT is not ipaddress.is_private."""
+    import socket
+
+    def fake_gai(host, port, *args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.64.1.2", port or 443)),
+        ]
+
+    with patch("services.safe_fetch.socket.getaddrinfo", side_effect=fake_gai):
+        with pytest.raises(SafeFetchError, match="private|metadata"):
+            safe_urlopen("https://cgnat-shop.example/api")
+
+    # Literal CGNAT host rejected the same way as connect-time validation.
+    with pytest.raises(SafeFetchError):
+        assert_safe_https_url("https://100.64.1.2/")
+    with pytest.raises(SafeFetchError, match="private|metadata"):
+        safe_urlopen("https://100.64.1.2/api")
+
+
 def test_h3_mock_store_still_connects(client: TestClient):
     _signup(client, "ecom3@h3.test", "Ecom Co3")
     auth = _login(client, "ecom3@h3.test")

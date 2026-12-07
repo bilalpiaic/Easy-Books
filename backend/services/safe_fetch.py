@@ -14,7 +14,7 @@ import ssl
 from typing import Any
 from urllib.parse import urlparse
 
-from services.ssrf import _BLOCKED_HOSTS, public_url_error
+from services.ssrf import _BLOCKED_HOSTS, _is_blocked, public_url_error
 
 
 class SafeFetchError(RuntimeError):
@@ -55,20 +55,13 @@ def _resolve_public(hostname: str, port: int) -> list[tuple[socket.AddressFamily
     lowered = hostname.lower().rstrip(".")
     if lowered in _BLOCKED_HOSTS:
         raise SafeFetchError("URL host is not allowed")
-    # Literal IP hosts — check without DNS.
+    # Literal IP hosts — check without DNS (same blocklist as public_url_error).
     try:
         lit = ipaddress.ip_address(hostname)
     except ValueError:
         lit = None
     if lit is not None:
-        if (
-            lit.is_loopback
-            or lit.is_link_local
-            or lit.is_private
-            or lit.is_multicast
-            or lit.is_reserved
-            or lit.is_unspecified
-        ):
+        if _is_blocked(lit, allow_loopback=False):
             raise SafeFetchError("URL resolves to a private or metadata address")
         family = socket.AF_INET6 if lit.version == 6 else socket.AF_INET
         return [(family, str(lit))]
@@ -85,14 +78,8 @@ def _resolve_public(hostname: str, port: int) -> list[tuple[socket.AddressFamily
             ip = ipaddress.ip_address(addr)
         except ValueError:
             continue
-        if (
-            ip.is_loopback
-            or ip.is_link_local
-            or ip.is_private
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
+        # Share services.ssrf blocklist (incl. CGNAT 100.64.0.0/10).
+        if _is_blocked(ip, allow_loopback=False):
             raise SafeFetchError("URL resolves to a private or metadata address")
         allowed.append((family, addr))
     if not allowed:
