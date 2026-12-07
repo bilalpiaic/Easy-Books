@@ -1,5 +1,12 @@
 # Caddy reverse proxy (#116) — automatic TLS via Let's Encrypt.
 # Set your real hostnames; Caddy obtains certs on first boot.
+#
+# DDoS / abuse notes (see docs/SECURITY_DDOS.md):
+# - request_body caps stop oversized payloads at the edge.
+# - Standard Caddy images do NOT ship a rate_limit module. Prefer Cloudflare
+#   WAF in front of this host, or build a custom Caddy with
+#   github.com/mholt/caddy-ratelimit and uncomment the rate_limit blocks below.
+# - Application-layer limits (FastAPI RateLimitMiddleware + Redis) still apply.
 
 {$API_HOST:api.easy-books.app} {
 	reverse_proxy backend:8000
@@ -7,9 +14,24 @@
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
+	# Reject bodies larger than uploads allow (attachments default 25 MiB).
+	request_body {
+		max_size 26MB
+	}
+	# Optional — requires a Caddy build with the rate_limit plugin:
+	# rate_limit {
+	# 	zone dynamic_api {
+	# 		key {remote_host}
+	# 		events 120
+	# 		window 1m
+	# 	}
+	# }
 }
 
 {$APP_HOST:app.easy-books.app} {
 	reverse_proxy frontend:3000
 	encode gzip
+	request_body {
+		max_size 2MB
+	}
 }
