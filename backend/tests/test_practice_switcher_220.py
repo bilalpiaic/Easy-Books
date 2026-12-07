@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from auth import ALGORITHM, SECRET_KEY
-from models import TenantMembership, User
+from models import TenantMembership, User, UserInvite
 
 
 def _signup(client: TestClient, email: str, company: str) -> dict:
@@ -32,6 +32,18 @@ def _hdr(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _pending_invite_token(client: TestClient, email: str) -> str:
+    with Session(client.app.state.engine) as session:
+        inv = session.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).first()
+        assert inv is not None
+        return inv.token
+
+
 def _invite_and_accept(
     client: TestClient,
     owner_tok: str,
@@ -50,12 +62,17 @@ def _invite_and_accept(
     body = r.json()
     assert body.get("attached") is False
     assert body.get("pending_acceptance") is True
-    token = body["token"]
+    assert "token" not in body
+    token = _pending_invite_token(client, email)
+    client.cookies.clear()
     r = client.post(
         "/api/auth/accept-invite",
         json={"token": token, "password": password, "full_name": email},
     )
     assert r.status_code == 200, r.text
+    assert r.json().get("attached") is True
+    assert r.json().get("login_required") is True
+    assert "access_token" not in r.json()
     client.cookies.clear()
     return r.json()
 

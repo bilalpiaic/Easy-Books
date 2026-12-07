@@ -6,7 +6,7 @@ from sqlmodel import Session, SQLModel, StaticPool, create_engine, select
 
 from db import get_session
 from main import app
-from models import UserPermission
+from models import UserInvite, UserPermission
 
 
 def _mk_engine():
@@ -69,13 +69,21 @@ def test_practice_dashboard_isolates_per_client():
         json={"email": "acct@firm.test", "role": "accountant"},
     )
     assert r.status_code in (200, 201), r.text
-    token = r.json()["token"]
+    assert "token" not in r.json()
+    with Session(engine) as s:
+        token = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == "acct@firm.test",
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one().token
     client.cookies.clear()
     acc = client.post(
         "/api/auth/accept-invite",
         json={"token": token, "password": "password123", "full_name": "Tester"},
     )
     assert acc.status_code == 200, acc.text
+    assert acc.json().get("login_required") is True
     client.cookies.clear()
 
     # Seed an open invoice on Acme
@@ -204,13 +212,21 @@ def test_practice_members_requires_admin_membership():
         json={"email": "viewer-home@t.test", "role": "viewer"},
     )
     assert inv.status_code in (200, 201), inv.text
-    token = inv.json()["token"]
+    assert "token" not in inv.json()
+    with Session(engine) as s:
+        token = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == "viewer-home@t.test",
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one().token
     client.cookies.clear()
     acc = client.post(
         "/api/auth/accept-invite",
         json={"token": token, "password": "password123", "full_name": "Tester"},
     )
     assert acc.status_code == 200, acc.text
+    assert acc.json().get("login_required") is True
     client.cookies.clear()
     home_tok = _login(client, "viewer-home@t.test")
     tenants = client.get("/api/auth/tenants", headers=_hdr(home_tok)).json()["items"]

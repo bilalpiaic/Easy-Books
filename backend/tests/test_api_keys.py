@@ -15,14 +15,34 @@ def _signup(client, email, company="Co"):
 
 def _invite_member(client, owner_auth, email, role):
     """Materialise a second user on the owner's tenant via the invite flow."""
+    from models import UserInvite
+    from sqlmodel import Session, select
+
     r = client.post("/api/users/invites", headers=owner_auth, json={"email": email, "role": role})
     assert r.status_code == 201, r.text
-    token = r.json()["token"]
+    assert "token" not in r.json()
+    with Session(client.app.state.engine) as s:
+        token = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one().token
+    client.cookies.clear()
     r = client.post("/api/auth/accept-invite", json={
         "token": token, "password": "password123", "full_name": "Member",
     })
     assert r.status_code == 200, r.text
-    access = r.json()["access_token"]
+    # New users still get a session; existing-user path requires login.
+    if "access_token" in r.json():
+        access = r.json()["access_token"]
+    else:
+        login = client.post(
+            "/api/auth/login",
+            data={"username": email, "password": "password123"},
+        )
+        assert login.status_code == 200, login.text
+        access = login.json()["access_token"]
     client.cookies.clear()
     return {"Authorization": f"Bearer {access}"}
 

@@ -41,6 +41,9 @@ def _hdr(token: str) -> dict:
 
 
 def _attach(client, owner_tok: str, email: str, role: str = "accountant", password: str = "pw12345678"):
+    from models import UserInvite
+    from sqlmodel import Session, select
+
     r = client.post(
         "/api/users/invites",
         headers=_hdr(owner_tok),
@@ -49,12 +52,22 @@ def _attach(client, owner_tok: str, email: str, role: str = "accountant", passwo
     assert r.status_code in (200, 201), r.text
     body = r.json()
     assert body.get("attached") is False
-    token = body["token"]
+    assert "token" not in body
+    with Session(client.app.state.engine) as s:
+        inv = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one()
+        token = inv.token
+    client.cookies.clear()
     acc = client.post(
         "/api/auth/accept-invite",
         json={"token": token, "password": password, "full_name": email},
     )
     assert acc.status_code == 200, acc.text
+    assert acc.json().get("login_required") is True
     client.cookies.clear()
 
 

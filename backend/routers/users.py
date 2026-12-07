@@ -139,17 +139,19 @@ def _send_invite_email(session, invite: UserInvite, actor_tenant_id: int) -> Non
 
 
 def _invite_response(invite: UserInvite) -> dict:
+    # Never return the raw invite token to the inviting admin — delivery is
+    # email-only so accept-invite cannot be used as an unthrottled password
+    # oracle by the inviter.
     return {
         "id": invite.id,
         "email": invite.email,
         "role": invite.role,
-        "token": invite.token,
-        "accept_path": f"/accept-invite?token={invite.token}",
         "expires_at": invite.expires_at.isoformat(),
         "attached": False,
         "pending_acceptance": True,
         "message": (
-            "Invitation sent — the user must accept before joining this company"
+            "Invitation sent — the user must accept via the emailed link "
+            "before joining this company"
         ),
     }
 
@@ -346,7 +348,6 @@ def list_invites(session: SessionDep, actor: AdminUserDep):
         "items": [
             {
                 "id": iv.id, "email": iv.email, "role": iv.role,
-                "token": iv.token,
                 "expires_at": iv.expires_at.isoformat(),
                 "expired": iv.expires_at < now,
                 "created_at": iv.created_at.isoformat() if iv.created_at else None,

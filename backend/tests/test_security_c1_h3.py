@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from models import Customer, Invoice, TenantMembership, User
+from models import Customer, Invoice, TenantMembership, User, UserInvite
 from routers.auth_security import _finish_oauth, _microsoft_sso_enabled
 from services.ai_pending_writes import clear_all as clear_pending_writes
 from services.ai_tools import execute_tool
@@ -20,6 +20,17 @@ from services.pdf import _html_to_pdf
 from services.pdf_url_fetcher import pdf_url_fetcher, sanitize_print_html
 from services.safe_fetch import SafeFetchError, assert_safe_https_url
 from services.ssrf import public_url_error
+
+
+def _pending_invite_token(client: TestClient, email: str) -> str:
+    with Session(client.app.state.engine) as s:
+        inv = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one()
+        return inv.token
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -76,7 +87,7 @@ def test_c1_invite_existing_user_does_not_attach_without_consent(client: TestCli
     body = r.json()
     assert body["attached"] is False
     assert body["pending_acceptance"] is True
-    assert "token" in body
+    assert "token" not in body  # invite token is email-only, not returned to admin
 
     # Victim still has only their own membership
     with Session(client.app.state.engine) as s:
@@ -116,11 +127,16 @@ def test_c1_admin_cannot_reset_multi_tenant_user_password(client: TestClient):
         json={"email": "multi@c1.test", "role": "accountant"},
     )
     assert inv.status_code == 201
+    assert "token" not in inv.json()
+    token = _pending_invite_token(client, "multi@c1.test")
+    client.cookies.clear()
     acc = client.post(
         "/api/auth/accept-invite",
-        json={"token": inv.json()["token"], "password": "password123", "full_name": "Multi"},
+        json={"token": token, "password": "password123", "full_name": "Multi"},
     )
     assert acc.status_code == 200, acc.text
+    assert acc.json().get("login_required") is True
+    assert "access_token" not in acc.json()
     client.cookies.clear()
 
     other = _login(client, "other@c1.test")
@@ -142,7 +158,9 @@ def test_c1_accept_invite_still_works_with_password(client: TestClient):
         headers=_hdr(bob),
         json={"email": "alice@c1ok.test", "role": "viewer"},
     )
-    token = inv.json()["token"]
+    assert "token" not in inv.json()
+    token = _pending_invite_token(client, "alice@c1ok.test")
+    client.cookies.clear()
     bad = client.post(
         "/api/auth/accept-invite",
         json={"token": token, "password": "wrong-password", "full_name": "Alice"},
@@ -154,6 +172,46 @@ def test_c1_accept_invite_still_works_with_password(client: TestClient):
     )
     assert good.status_code == 200, good.text
     assert good.json().get("attached") is True
+    assert good.json().get("login_required") is True
+    assert "access_token" not in good.json()
+
+
+def test_c1_accept_invite_existing_user_no_session_even_with_totp(client: TestClient):
+    """Existing-user accept must not mint a session (closes TOTP bypass)."""
+    _signup(client, "totp-victim@c1.test", "Victim Co")
+    _signup(client, "totp-atk@c1.test", "Atk Co")
+    with Session(client.app.state.engine) as s:
+        victim = s.exec(select(User).where(User.email == "totp-victim@c1.test")).one()
+        victim.totp_enabled = True
+        victim.totp_secret = "JBSWY3DPEHPK3PXP"
+        s.add(victim)
+        s.commit()
+    atk = _login(client, "totp-atk@c1.test")
+    client.post(
+        "/api/users/invites",
+        headers=_hdr(atk),
+        json={"email": "totp-victim@c1.test", "role": "viewer"},
+    )
+    token = _pending_invite_token(client, "totp-victim@c1.test")
+    client.cookies.clear()
+    r = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": "password123", "full_name": "V"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body.get("attached") is True
+    assert body.get("login_required") is True
+    assert "access_token" not in body
+    assert "partial_token" not in body
+    # Membership exists; login still requires TOTP
+    login = client.post(
+        "/api/auth/login",
+        data={"username": "totp-victim@c1.test", "password": "password123"},
+    )
+    assert login.status_code == 200
+    assert login.json().get("requires_totp") is True
+    assert "access_token" not in login.json()
 
 
 def test_c1_single_tenant_admin_reset_still_works(client: TestClient):

@@ -361,6 +361,52 @@ export default function ChatCore({ sessionId, models, className, onFirstMessageS
               >
                 <p className="font-medium mb-1">Confirm AI write: {p.tool}</p>
                 <p className="opacity-80 mb-2">{p.message}</p>
+                {p.preview && Object.keys(p.preview).length > 0 && (
+                  <div className="mb-2 rounded-lg border border-amber-300/60 bg-white/70 px-2.5 py-2 space-y-1">
+                    <p className="font-medium text-[11px] uppercase tracking-wide opacity-70">
+                      Will apply
+                    </p>
+                    {Object.entries(p.preview).map(([key, value]) => {
+                      if (key === "lines" && Array.isArray(value)) {
+                        return (
+                          <div key={key} className="space-y-0.5">
+                            <div className="opacity-60">lines ({value.length})</div>
+                            <ul className="pl-3 list-disc space-y-0.5">
+                              {value.slice(0, 8).map((line, idx) => {
+                                const row = line as Record<string, unknown>
+                                const desc = String(row.description ?? "Line")
+                                const qty = row.qty ?? "?"
+                                const rate = row.rate ?? "?"
+                                return (
+                                  <li key={idx}>
+                                    {desc} — qty {String(qty)} × {String(rate)}
+                                  </li>
+                                )
+                              })}
+                              {value.length > 8 && (
+                                <li>…and {value.length - 8} more</li>
+                              )}
+                            </ul>
+                          </div>
+                        )
+                      }
+                      if (value !== null && typeof value === "object") {
+                        return (
+                          <div key={key}>
+                            <span className="opacity-60">{key}: </span>
+                            {JSON.stringify(value)}
+                          </div>
+                        )
+                      }
+                      return (
+                        <div key={key}>
+                          <span className="opacity-60">{key}: </span>
+                          {String(value)}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
                 {p.status === "error" && p.resultNote && (
                   <p className="text-red-700 mb-2">{p.resultNote}</p>
                 )}
