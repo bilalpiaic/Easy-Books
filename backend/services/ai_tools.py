@@ -2281,29 +2281,36 @@ def _exec_get_contract_balances(session, user, tool_input):
 
 
 def _exec_get_period_close_status(session, user, tool_input):
-    """Period-close status: locked periods + checklist + optional preview."""
+    """Period-close status: locked periods + existing checklist (read-only).
+
+    Does not call ``ensure_checklist`` / commit — AI tools must not write.
+    """
     from models import AccountingPeriod, CloseChecklistItem
-    from routers.period_close import list_periods, close_preview
+    from routers.periods import close_preview
 
     denied_payload = _denied(session, user, "period_close")
     if denied_payload:
         return denied_payload
 
-    periods_data = list_periods(session, user)
+    periods_data = session.exec(
+        select(AccountingPeriod)
+        .where(AccountingPeriod.tenant_id == user.tenant_id)
+        .order_by(AccountingPeriod.period_start.desc())
+    ).all()
     out = []
     for p in periods_data:
         items = session.exec(
             select(CloseChecklistItem).where(
                 CloseChecklistItem.tenant_id == user.tenant_id,
-                CloseChecklistItem.period_id == p["id"],
+                CloseChecklistItem.period_id == p.id,
             ).order_by(CloseChecklistItem.sort_order)
         ).all()
         row = {
-            "id": p["id"],
-            "name": p["name"],
-            "period_start": p["period_start"],
-            "period_end": p["period_end"],
-            "is_locked": p["is_locked"],
+            "id": p.id,
+            "name": p.name,
+            "period_start": p.period_start,
+            "period_end": p.period_end,
+            "is_locked": p.is_locked,
             "checklist": [
                 {"task_key": i.task_key, "required": i.required, "is_done": i.is_done, "notes": i.notes}
                 for i in items
@@ -2413,33 +2420,70 @@ def _exec_get_tp_dashboard(session, user, tool_input):
 
 
 def _exec_calc_spinning_yield(session, user, tool_input):
-    """Spinning yield calculator preview (no GL post)."""
-    from routers.spinning_calculators import calc_yield
-    return calc_yield(user, session, tool_input)
+    """Spinning yield calculator preview (writes a SpCalcRun memo row)."""
+    from pydantic import ValidationError
+
+    from routers.spinning_calculators import YieldCalcIn, calc_yield
+
+    try:
+        body = YieldCalcIn(**(tool_input or {}))
+    except (ValidationError, TypeError) as exc:
+        return {"error": f"invalid yield inputs: {exc}"}
+    return calc_yield(user, session, body)
 
 
 def _exec_calc_blend(session, user, tool_input):
     """Spinning blend calculator preview."""
-    from routers.spinning_calculators import calc_blend
-    return calc_blend(user, session, tool_input)
+    from pydantic import ValidationError
+
+    from routers.spinning_calculators import BlendCalcIn, calc_blend
+
+    try:
+        body = BlendCalcIn(**(tool_input or {}))
+    except (ValidationError, TypeError) as exc:
+        return {"error": f"invalid blend inputs: {exc}"}
+    return calc_blend(user, session, body)
 
 
 def _exec_calc_spindle(session, user, tool_input):
     """Spinning spindle calculator preview."""
-    from routers.spinning_calculators import calc_spindle
-    return calc_spindle(user, session, tool_input)
+    from pydantic import ValidationError
+
+    from routers.spinning_calculators import SpindleCalcIn, calc_spindle
+
+    try:
+        body = SpindleCalcIn(**(tool_input or {}))
+    except (ValidationError, TypeError) as exc:
+        return {"error": f"invalid spindle inputs: {exc}"}
+    return calc_spindle(user, session, body)
 
 
 def _exec_preview_weaving(session, user, tool_input):
     """Weaving contract preview (no assignment)."""
-    from routers.weaving_calculators import preview_contract
-    return preview_contract(user, session, tool_input)
+    from pydantic import ValidationError
+
+    from routers.weaving_calculators import WeavingCalcIn, preview_weaving
+
+    raw = tool_input.get("contract_data") if isinstance(tool_input.get("contract_data"), dict) else tool_input
+    try:
+        body = WeavingCalcIn(**(raw or {}))
+    except (ValidationError, TypeError) as exc:
+        return {"error": f"invalid weaving inputs: {exc}"}
+    return preview_weaving(user, session, body)
 
 
 def _exec_preview_sizing(session, user, tool_input):
     """Weaving sizing preview."""
-    from routers.weaving_calculators import preview_sizing
-    return preview_sizing(user, session, tool_input)
+    from pydantic import ValidationError
+
+    from routers.weaving_calculators import SizingCalcIn, preview_sizing
+
+    raw = tool_input.get("sizing_data") if isinstance(tool_input.get("sizing_data"), dict) else tool_input
+    try:
+        body = SizingCalcIn(**(raw or {}))
+    except (ValidationError, TypeError) as exc:
+        return {"error": f"invalid sizing inputs: {exc}"}
+    return preview_sizing(user, session, body)
 
 
 def _exec_list_pending_approvals(session, user, tool_input):

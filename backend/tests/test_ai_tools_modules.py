@@ -151,8 +151,11 @@ def test_module_tools_smoke(client: TestClient):
             "get_contract_control": {"contract_id": wv_contract_id},
             "get_weaving_customer_kpi": {},
             "find_wv_contract": {"query": "WC"},
-            "preview_weaving": {},  # PR3
-            "preview_sizing": {},  # PR3
+            "preview_weaving": {  # PR3 — required calc fields
+                "epi": 60, "ppi": 60, "width_in": 60, "length_yd": 100,
+                "warp_ne": 20, "weft_ne": 20,
+            },
+            "preview_sizing": {"unsized_kg": 100},  # PR3
             # spinning
             "get_spinning_dashboard": {},
             "get_spinning_daily": {},
@@ -160,9 +163,12 @@ def test_module_tools_smoke(client: TestClient):
             "get_spinning_waste": {},
             "get_spinning_cost_per_kg": {},
             "get_spinning_dispatch": {},
-            "calc_spinning_yield": {},  # PR3
-            "calc_blend": {},  # PR3
-            "calc_spindle": {},  # PR3
+            "calc_spinning_yield": {"input_kg": 100, "output_kg": 90},  # PR3
+            "calc_blend": {"cotton_pct": 60, "poly_pct": 40, "input_kg": 100},  # PR3
+            "calc_spindle": {  # PR3
+                "actual_kg": 50, "spindle_count": 100,
+                "shift_hours": 8, "std_kg_per_spindle_hour": 0.1,
+            },
             # textile_processing
             "get_tp_lot_register": {},
             "get_tp_rejection_register": {},
