@@ -5,6 +5,24 @@ All notable changes to Easy-Books will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-12-08
+
+### Added
+
+- **DDoS / abuse hardening.** Sliding-window API rate limits (Redis or in-memory), per-path caps for auth/AI/portal, AI day/month request and token budgets, request body size caps, and rejection of `Content-Length` + chunked smuggling. Optional Cloudflare Turnstile or hCaptcha on signup, login, and forgot-password (progressive after failed logins). Runbook: `docs/SECURITY_DDOS.md` (with Caddy/nginx edge notes). `versionCode` for this release is `30400`.
+
+### Security
+
+- **Cross-company invite takeover (C1).** Existing accounts get pending invites only; accept requires the current password, applies login throttle, never mints a session (TOTP stays on `/login`), and invite APIs no longer return the raw token. Admin password reset and deactivate/delete are membership-scoped — a foreign company cannot rewrite a shared password or set global `User.is_active`.
+- **Print-template local file read (C2).** WeasyPrint URL fetcher allows `data:` only; non-data / attachment URLs are stripped before render.
+- **Microsoft SSO (C3).** Off unless tenant allowlists are configured; identity is `tid:oid`; never auto-link by email alone.
+- **AI write tools (H1/H2).** Write tools enforce RBAC, propose → Confirm with a structured preview that matches the apply payload (including all invoice lines / `product_id`), and wrap tool results as untrusted envelopes for the model.
+- **Ecommerce SSRF (H3).** Outbound shop fetches use HTTPS, public DNS, no redirects, DNS pin on connect, and the shared SSRF blocklist (including CGNAT `100.64.0.0/10`).
+
+### Fixed
+
+- Backend AI tool tests: payables/sales agent subsets include `search_documents`; period-close status is read-only; weaving/spinning calculator tools validate Pydantic bodies; store-issue search fixtures use the store-issues API with stock + location.
+
 ## [3.3.1] - 2026-12-06
 
 ### Fixed
