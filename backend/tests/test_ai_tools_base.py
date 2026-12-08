@@ -258,7 +258,7 @@ def test_routes_to_sales_agent_with_its_tool_subset(client: TestClient, monkeypa
     assert tool_names == {
         "get_customer_performance", "get_top_customers", "find_customer",
         "get_customer_statement", "get_customer_ledger", "get_dashboard_summary",
-        "create_draft_invoice",
+        "create_draft_invoice", "search_documents",
     }
     stage_labels = [
         json.loads(l[len("data: "):])["label"]
@@ -381,23 +381,46 @@ def test_search_documents_capped_at_25(client: TestClient):
 def test_search_documents_ignores_status_when_no_status_column(client: TestClient):
     """search_documents ignores status filter for doc types with no status column."""
     auth = _signup(client, "pr3g@t.com")
-    # Install purchase_store module
     client.post("/api/modules/purchase_store/install", headers=auth)
-    
-    # Create a store issue (no status column)
-    prod = client.post("/api/products", headers=auth, json={"name": "Widget", "unit": "ea", "product_type": "inventory"}).json()["id"]
-    exp_acct = client.post("/api/accounts", headers=auth, json={"code": "5999", "name": "Test Expense", "type": "expense"}).json()["id"]
-    client.post("/api/store/issues", headers=auth, json={
-        "issue_date": "2026-01-15",
-        "debit_account_id": exp_acct,
-        "lines": [{"product_id": prod, "qty": 5}],
-    })
+    client.post("/api/modules/inventory/install", headers=auth)
+
+    # Create a store issue (no status column) against a CoA Expense leaf.
+    prod = client.post(
+        "/api/products",
+        headers=auth,
+        json={"name": "Widget", "unit": "ea", "product_type": "stock", "track_inventory": True},
+    )
+    assert prod.status_code in (200, 201), prod.text
+    accounts = client.get("/api/accounts", headers=auth)
+    assert accounts.status_code == 200, accounts.text
+    rows = accounts.json()
+    if isinstance(rows, dict):
+        rows = rows.get("items") or rows.get("accounts") or []
+    exp = next(
+        (a for a in rows if a.get("type") == "Expense" and not a.get("is_group") and a.get("is_active", True)),
+        None,
+    )
+    assert exp is not None, "seeded CoA should include an Expense leaf"
+    loc_id = client.get("/api/stock-locations", headers=auth).json()["items"][0]["id"]
+    si = client.post(
+        "/api/store-issues",
+        headers=auth,
+        json={
+            "issue_date": "2026-01-15",
+            "from_location_id": loc_id,
+            "debit_account_id": exp["id"],
+            "lines": [{"product_id": prod.json()["id"], "qty": 5}],
+        },
+    )
+    assert si.status_code in (200, 201), si.text
 
     session, user = _user_for(client, "pr3g@t.com")
     try:
         # Should not error even with status filter (just ignores it)
-        payload, is_error = _run(session, user, "search_documents", {"doc_type": "store_issue", "status": "open"})
-        assert is_error is False
+        payload, is_error = _run(
+            session, user, "search_documents", {"doc_type": "store_issue", "status": "open"}
+        )
+        assert is_error is False, payload
         assert payload["total"] >= 1
     finally:
         session.close()

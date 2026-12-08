@@ -50,14 +50,35 @@ def _post_jv(client, headers, jv_date, entries, description="consol test"):
     return r.json()
 
 
-def _attach(client, owner_tok: str, email: str, role: str = "accountant"):
+def _attach(client, owner_tok: str, email: str, role: str = "accountant", password: str = "pw12345678"):
+    from models import UserInvite
+    from sqlmodel import Session, select
+
     r = client.post(
         "/api/users/invites",
         headers=_hdr(owner_tok),
         json={"email": email, "role": role},
     )
     assert r.status_code in (200, 201), r.text
-    assert r.json().get("attached") is True
+    body = r.json()
+    assert body.get("attached") is False
+    assert "token" not in body
+    with Session(client.app.state.engine) as s:
+        inv = s.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).one()
+        token = inv.token
+    client.cookies.clear()
+    acc = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": password, "full_name": email},
+    )
+    assert acc.status_code == 200, acc.text
+    assert acc.json().get("login_required") is True
+    client.cookies.clear()
 
 
 def _setup_group(client: TestClient):
@@ -218,11 +239,8 @@ def test_locked_period_blocks_accountant_allows_owner(client: TestClient):
         "full_name": "Acct",
         "company_name": "OtherCo",
     })
-    # Attach accountant to HoldCo
-    inv = client.post("/api/users/invites", headers=_hdr(hold_tok), json={
-        "email": "acct@consol.test", "role": "accountant",
-    })
-    assert inv.status_code in (200, 201), inv.text
+    # Attach accountant to HoldCo (consent required)
+    _attach(client, hold_tok, "acct@consol.test", "accountant")
 
     # Switch accountant into HoldCo
     acct_tok = _login(client, "acct@consol.test")

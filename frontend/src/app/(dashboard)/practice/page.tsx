@@ -226,7 +226,7 @@ export default function PracticePage() {
                 className="w-full px-3 py-2 bg-[var(--bg-page)] rounded-xl outline-none focus:ring-2 focus:ring-[var(--primary)] text-sm"
               />
               <p className="text-[10px] text-[var(--text-muted)] mt-1">
-                Existing users are attached as owner; new emails get an invite.
+                Admin email always gets a pending invite (existing accounts must accept).
               </p>
             </div>
           </div>

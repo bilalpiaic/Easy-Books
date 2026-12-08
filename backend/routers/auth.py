@@ -802,21 +802,33 @@ def inspect_invite(token: str, session: SessionDep):
     if invite is None or invite.accepted_at is not None or invite.expires_at < datetime.utcnow():
         raise HTTPException(status_code=404, detail="Invite is invalid or has expired")
     tenant = session.get(Tenant, invite.tenant_id)
+    existing = session.exec(select(User).where(User.email == invite.email)).first()
     return {
         "email": invite.email,
         "role": invite.role,
         "company_name": tenant.name if tenant else "",
+        "existing_account": existing is not None,
     }
 
 
 @router.post("/accept-invite")
-def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
-    """Public — materialises an active User from a pending invite and logs
-    them in (sets the same cookies as /login).
+def accept_invite(
+    data: AcceptInvite,
+    session: SessionDep,
+    response: Response,
+    request: Request,
+):
+    """Public — materialises an active User from a pending invite.
 
-    If the email already has an account, attaching a membership is handled by
-    POST /api/users/invites (immediate attach) — accept-invite is for new users.
+    Existing accounts must prove ownership with their current password before
+    a membership is created (consent gate for cross-company invites). That
+    path applies the same login throttle and does **not** mint a session
+    (avoids password-spray / TOTP bypass via accept-invite). New accounts
+    still receive a session after choosing their password.
     """
+    _throttle(session, request)
+    session.commit()
+
     invite = session.exec(select(UserInvite).where(UserInvite.token == data.token)).first()
     if invite is None or invite.accepted_at is not None or invite.expires_at < datetime.utcnow():
         raise HTTPException(status_code=404, detail="Invite is invalid or has expired")
@@ -829,6 +841,11 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
                 status_code=401,
                 detail="Password does not match the existing account",
             )
+        if not existing.is_active:
+            raise HTTPException(
+                status_code=403,
+                detail="This account has been deactivated. Contact an administrator.",
+            )
         ensure_membership(
             session,
             user_id=existing.id,
@@ -838,19 +855,15 @@ def accept_invite(data: AcceptInvite, session: SessionDep, response: Response):
         )
         invite.accepted_at = datetime.utcnow()
         session.add(invite)
-        existing.tenant_id = invite.tenant_id
-        existing.role = invite.role
-        existing.last_login_at = datetime.utcnow()
-        session.add(existing)
+        # Do not mint a session here: login throttle + TOTP would be bypassed.
+        # Membership is enough; the user signs in through /login afterward.
         session.commit()
-        session.refresh(existing)
-        token = _mint_user_token(existing)
-        _set_access_cookie(response, token)
-        csrf = secrets.token_urlsafe(32)
-        _set_csrf_cookie(response, csrf)
         return {
-            "access_token": token, "token_type": "bearer",
-            "role": existing.role, "csrf_token": csrf, "attached": True,
+            "attached": True,
+            "joined_tenant_id": invite.tenant_id,
+            "joined_role": invite.role,
+            "login_required": True,
+            "message": "You have joined the company. Sign in to continue.",
         }
 
     user = User(

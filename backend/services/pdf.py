@@ -171,12 +171,19 @@ def render_template_html(template_name: str, context: dict) -> str:
 
 def _html_to_pdf(html_str: str) -> bytes:
     HTML = _import_weasyprint_html()
+    from services.pdf_url_fetcher import pdf_url_fetcher
+
     try:
-        return HTML(string=html_str).write_pdf()
+        # Restrictive fetcher: data: only — blocks file:// and network SSRF
+        # from tenant Studio print templates.
+        return HTML(string=html_str, url_fetcher=pdf_url_fetcher).write_pdf()
     except Exception as e:
         detail = f"{type(e).__name__}: {e}".strip()
         if len(detail) > 280:
             detail = detail[:277] + "…"
+        # Never echo fetched file contents in the error detail.
+        if "Blocked PDF resource" in detail or "file:" in detail.lower():
+            detail = "Blocked disallowed PDF resource URL"
         raise PdfEngineError(f"{_PDF_UNAVAILABLE} ({detail})") from e
 
 

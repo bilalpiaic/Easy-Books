@@ -1,6 +1,13 @@
 import { apiBase } from "@/lib/api"
 import { getAuthHeader } from "@/lib/auth"
 
+export interface PendingActionEvent {
+  action_id: string
+  tool: string
+  preview: Record<string, unknown>
+  message: string
+}
+
 export interface StreamHandlers {
   onToken: (text: string) => void
   onToolStart: (label: string) => void
@@ -9,6 +16,8 @@ export interface StreamHandlers {
    * report…") — reuses the same evolving single-label slot as tool
    * progress; not a separate multi-row display. */
   onStage: (label: string) => void
+  /** AI proposed a write that needs explicit UI confirmation before apply. */
+  onPendingAction?: (action: PendingActionEvent) => void
   onDone: (sessionId: number, messageId: number, reply: string) => void
   onError: (detail: string) => void
 }
@@ -48,6 +57,14 @@ export async function streamChat(
           case "tool_start": h.onToolStart(ev.label as string); break
           case "tool_end": h.onToolEnd(); break
           case "stage": h.onStage(ev.label as string); break
+          case "pending_action":
+            h.onPendingAction?.({
+              action_id: ev.action_id as string,
+              tool: (ev.tool as string) || "",
+              preview: (ev.preview as Record<string, unknown>) || {},
+              message: (ev.message as string) || "Confirm to apply this change.",
+            })
+            break
           case "done":
             h.onDone(ev.session_id as number, ev.message_id as number, (ev.reply as string) ?? "")
             terminalFired = true

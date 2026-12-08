@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from auth import ALGORITHM, SECRET_KEY
-from models import TenantMembership, User
+from models import TenantMembership, User, UserInvite
 
 
 def _signup(client: TestClient, email: str, company: str) -> dict:
@@ -32,6 +32,51 @@ def _hdr(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _pending_invite_token(client: TestClient, email: str) -> str:
+    with Session(client.app.state.engine) as session:
+        inv = session.exec(
+            select(UserInvite).where(
+                UserInvite.email == email,
+                UserInvite.accepted_at == None,  # noqa: E711
+            )
+        ).first()
+        assert inv is not None
+        return inv.token
+
+
+def _invite_and_accept(
+    client: TestClient,
+    owner_tok: str,
+    email: str,
+    role: str = "viewer",
+    *,
+    password: str = "pw12345678",
+) -> dict:
+    """Consent-gated attach: pending invite + accept with existing password."""
+    r = client.post(
+        "/api/users/invites",
+        headers=_hdr(owner_tok),
+        json={"email": email, "role": role},
+    )
+    assert r.status_code in (200, 201), r.text
+    body = r.json()
+    assert body.get("attached") is False
+    assert body.get("pending_acceptance") is True
+    assert "token" not in body
+    token = _pending_invite_token(client, email)
+    client.cookies.clear()
+    r = client.post(
+        "/api/auth/accept-invite",
+        json={"token": token, "password": password, "full_name": email},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json().get("attached") is True
+    assert r.json().get("login_required") is True
+    assert "access_token" not in r.json()
+    client.cookies.clear()
+    return r.json()
+
+
 def test_signup_creates_membership(client: TestClient):
     _signup(client, "owner@acme.test", "Acme")
     tok = _login(client, "owner@acme.test")
@@ -43,21 +88,28 @@ def test_signup_creates_membership(client: TestClient):
     assert body["items"][0]["role"] == "owner"
 
 
-def test_invite_existing_user_attaches_membership(client: TestClient, admin_headers):
+def test_invite_existing_user_requires_acceptance(client: TestClient, admin_headers):
     # Second company
     _signup(client, "owner@beta.test", "Beta Co")
     beta_tok = _login(client, "owner@beta.test")
 
-    # Attach Acme's owner into Beta via invite
+    # Invite alone must NOT attach membership
     r = client.post(
         "/api/users/invites",
         headers=_hdr(beta_tok),
         json={"email": "owner@acme.test", "role": "accountant"},
     )
     assert r.status_code in (200, 201), r.text
-    assert r.json()["attached"] is True
+    assert r.json()["attached"] is False
+    assert r.json()["pending_acceptance"] is True
 
-    # Acme owner now has two memberships
+    acme_tok = _login(client, "owner@acme.test")
+    r = client.get("/api/auth/tenants", headers=_hdr(acme_tok))
+    assert r.status_code == 200
+    assert len(r.json()["items"]) == 1  # still only Acme
+
+    # Accept with correct password → membership created
+    _invite_and_accept(client, beta_tok, "owner@acme.test", "accountant")
     acme_tok = _login(client, "owner@acme.test")
     r = client.get("/api/auth/tenants", headers=_hdr(acme_tok))
     assert r.status_code == 200
@@ -75,11 +127,7 @@ def test_switch_tenant_remints_jwt_and_updates_user(client: TestClient):
     beta_tok = _login(client, "owner@beta.test")
     beta_tid = jwt.decode(beta_tok, SECRET_KEY, algorithms=[ALGORITHM])["tenant_id"]
 
-    client.post(
-        "/api/users/invites",
-        headers=_hdr(beta_tok),
-        json={"email": "owner@acme.test", "role": "viewer"},
-    )
+    _invite_and_accept(client, beta_tok, "owner@acme.test", "viewer")
 
     old_tok = _login(client, "owner@acme.test")
     old_payload = jwt.decode(old_tok, SECRET_KEY, algorithms=[ALGORITHM])
@@ -136,12 +184,8 @@ def test_cross_tenant_isolation_after_switch(client: TestClient):
     )
     assert r.status_code in (200, 201), r.text
 
-    # Attach Acme owner as viewer on Beta
-    client.post(
-        "/api/users/invites",
-        headers=_hdr(beta_tok),
-        json={"email": "owner@acme.test", "role": "viewer"},
-    )
+    # Attach Acme owner as viewer on Beta (consent required)
+    _invite_and_accept(client, beta_tok, "owner@acme.test", "viewer")
 
     acme_tok = _login(client, "owner@acme.test")
     # Still on Acme — should not see Beta customer

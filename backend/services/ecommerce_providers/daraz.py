@@ -7,12 +7,10 @@ credentials are present; failures raise RuntimeError for sync error status.
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
+from urllib.parse import urlencode
 
 from sqlmodel import Session
 
@@ -20,6 +18,7 @@ from models_ecommerce import EcommerceConnection
 from services.ecommerce_providers.base import (
     NormalizedLine, NormalizedOrder, NormalizedProduct,
 )
+from services.safe_fetch import SafeFetchError, assert_safe_https_url, safe_json, safe_urlopen
 
 
 def _d(v: Any) -> Decimal:
@@ -36,32 +35,30 @@ class DarazProvider:
         tok = (connection.access_token or "").strip().lower()
         return tok in ("", "sandbox", "test")
 
+    def _root(self, connection: EcommerceConnection) -> str:
+        domain = (connection.shop_domain or "api.daraz.pk").strip().rstrip("/")
+        try:
+            return assert_safe_https_url(domain)
+        except SafeFetchError as exc:
+            raise RuntimeError(str(exc)) from exc
+
     def _get(self, connection: EcommerceConnection, path: str, params: dict | None = None) -> Any:
         if not (connection.access_token or "").strip():
             raise RuntimeError("Daraz access_token is required for live pulls")
-        domain = (connection.shop_domain or "api.daraz.pk").strip().rstrip("/")
-        if not domain.startswith("http"):
-            domain = f"https://{domain}"
-        url = f"{domain}{path}"
+        url = f"{self._root(connection)}{path}"
         if params:
-            url = f"{url}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {connection.access_token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            method="GET",
-        )
+            url = f"{url}?{urlencode(params)}"
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Daraz HTTP {exc.code}: {body}") from exc
-        except Exception as exc:
-            raise RuntimeError(f"Daraz request failed: {exc}") from exc
+            return safe_json(
+                url,
+                headers={
+                    "Authorization": f"Bearer {connection.access_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+            )
+        except SafeFetchError as exc:
+            raise RuntimeError(f"Daraz {exc}") from exc
 
     def list_orders(
         self,
@@ -170,26 +167,20 @@ class DarazProvider:
     ) -> None:
         if self._sandbox(connection):
             return  # sandbox accepts silently
-        # Live quantity update — best-effort; errors bubble to sync status.
-        domain = (connection.shop_domain or "api.daraz.pk").strip().rstrip("/")
-        if not domain.startswith("http"):
-            domain = f"https://{domain}"
-        url = f"{domain}/product/stock/update"
+        url = f"{self._root(connection)}/product/stock/update"
         body = json.dumps({
             "product_id": external_product_id,
             "quantity": int(qty),
         }).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={
-                "Authorization": f"Bearer {connection.access_token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp.read()
-        except Exception as exc:
+            safe_urlopen(
+                url,
+                data=body,
+                headers={
+                    "Authorization": f"Bearer {connection.access_token}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+        except SafeFetchError as exc:
             raise RuntimeError(f"Daraz stock push failed: {exc}") from exc

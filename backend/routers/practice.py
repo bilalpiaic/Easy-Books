@@ -151,33 +151,22 @@ def create_client(session: SessionDep, user: CurrentUserDep, body: CreateClientB
         invited_by_id=user.id,
     )
 
-    attached_user_id = None
+    invited_email = None
     if body.admin_email:
-        email = body.admin_email.strip().lower()
-        existing = session.exec(select(User).where(User.email == email)).first()
-        if existing:
-            ensure_membership(
-                session,
-                user_id=existing.id,
-                tenant_id=tenant.id,
-                role="owner",
-                invited_by_id=user.id,
-            )
-            attached_user_id = existing.id
-        else:
-            # Pending invite into the new tenant (reuse UserInvite via users router pattern)
-            from models import UserInvite
-            from datetime import datetime, timedelta
-            import secrets
-            inv = UserInvite(
-                tenant_id=tenant.id,
-                email=email,
-                role="owner",
-                token=secrets.token_urlsafe(32),
-                invited_by_id=user.id,
-                expires_at=datetime.utcnow() + timedelta(days=7),
-            )
-            session.add(inv)
+        # Always pending invite — never silent-attach an existing account (#C1).
+        invited_email = body.admin_email.strip().lower()
+        from models import UserInvite
+        from datetime import datetime, timedelta
+        import secrets
+        inv = UserInvite(
+            tenant_id=tenant.id,
+            email=invited_email,
+            role="owner",
+            token=secrets.token_urlsafe(32),
+            invited_by_id=user.id,
+            expires_at=datetime.utcnow() + timedelta(days=7),
+        )
+        session.add(inv)
 
     session.commit()
     log_audit(session, user, "CREATE", "practice_client", tenant.id, {"company_name": name})
@@ -187,8 +176,8 @@ def create_client(session: SessionDep, user: CurrentUserDep, body: CreateClientB
         "tenant_id": tenant.id,
         "name": tenant.name,
         "role": "admin",
-        "attached_user_id": attached_user_id,
-        "invited_email": body.admin_email.strip().lower() if body.admin_email and not attached_user_id else None,
+        "attached_user_id": None,
+        "invited_email": invited_email,
     }
 
 

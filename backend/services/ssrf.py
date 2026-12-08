@@ -46,11 +46,18 @@ def _is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_loop
     return any(mapped in net or ip in net for net in _BLOCKED)
 
 
-def public_url_error(url: str, *, allow_loopback: bool = False) -> str | None:
+def public_url_error(
+    url: str, *, allow_loopback: bool = False, https_only: bool = False
+) -> str | None:
     """Return a user-facing error, or None if the URL may be fetched."""
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
+    allowed_schemes = ("https",) if https_only else ("http", "https")
+    if parsed.scheme not in allowed_schemes:
+        if https_only:
+            return "url must start with https://"
         return "url must start with http:// or https://"
+    if parsed.username or parsed.password:
+        return "URL must not contain credentials"
     host = parsed.hostname
     if not host:
         return "invalid url"
@@ -79,7 +86,9 @@ def public_url_error(url: str, *, allow_loopback: bool = False) -> str | None:
     return None
 
 
-def assert_public_url(url: str, *, allow_loopback: bool = False) -> None:
-    err = public_url_error(url, allow_loopback=allow_loopback)
+def assert_public_url(
+    url: str, *, allow_loopback: bool = False, https_only: bool = False
+) -> None:
+    err = public_url_error(url, allow_loopback=allow_loopback, https_only=https_only)
     if err:
         raise ValueError(err)

@@ -104,6 +104,7 @@ def test_routes_to_specialist_with_narrowed_tool_subset(client: TestClient, monk
     assert tool_names == {
         "get_ap_aging", "get_dashboard_summary",
         "find_vendor", "get_vendor_statement", "get_vendor_ledger",
+        "search_documents",
     }
 
     stage_labels = [e["label"] for e in events if e["type"] == "stage"]
