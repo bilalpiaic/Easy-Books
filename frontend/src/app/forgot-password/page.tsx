@@ -9,6 +9,7 @@ import {
   trialIsLocked,
 } from "@/components/StandaloneTrialLock"
 import AppLogo from "@/components/AppLogo"
+import { CaptchaField, captchaVisibleForAuth, fetchCaptchaConfig } from "@/components/CaptchaField"
 
 export default function ForgotPasswordPage() {
   const [locked, setLocked] = useState(false)
@@ -18,12 +19,17 @@ export default function ForgotPasswordPage() {
   const [sent, setSent] = useState(false)
   const [error, setError] = useState("")
   const [isLoading, setIsLoading] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [showCaptcha, setShowCaptcha] = useState(false)
 
   useEffect(() => {
-    fetchAuthProviders()
-      .then((p) => {
+    Promise.all([fetchAuthProviders(), fetchCaptchaConfig()])
+      .then(([p, captcha]) => {
         setLocked(trialIsLocked(p.demo_trial))
         setTrialDays(p.demo_trial?.days ?? 15)
+        if (captchaVisibleForAuth(captcha)) {
+          setShowCaptcha(true)
+        }
       })
       .catch(() => {})
       .finally(() => setReady(true))
@@ -36,10 +42,24 @@ export default function ForgotPasswordPage() {
     try {
       await apiFetch("/api/auth/forgot-password", {
         method: "POST",
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({
+          email,
+          captcha_token: captchaToken || undefined,
+          turnstile_token: captchaToken || undefined,
+        }),
       })
       setSent(true)
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        const detail =
+          (typeof err.detail === "string" && err.detail) ||
+          (typeof err.message === "string" ? err.message : "")
+        if (detail.includes("CAPTCHA")) {
+          setShowCaptcha(true)
+          setError(detail)
+          return
+        }
+      }
       if (err instanceof ApiError && err.status === 429) {
         setError("Too many reset requests. Wait a few minutes and try again.")
       } else {
@@ -84,6 +104,7 @@ export default function ForgotPasswordPage() {
                   autoFocus
                 />
               </div>
+              <CaptchaField visible={showCaptcha} onToken={setCaptchaToken} />
               {error && <p className="text-sm text-red-700">{error}</p>}
               <button
                 type="submit"

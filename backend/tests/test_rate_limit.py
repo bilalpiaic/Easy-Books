@@ -30,6 +30,8 @@ def test_unauthenticated_requests_are_rate_limited(client: TestClient, monkeypat
     r = client.get("/api/customers")
     assert r.status_code == 429
     assert "Rate limit" in r.json()["detail"]
+    assert r.headers.get("Retry-After")
+    assert int(r.headers["Retry-After"]) >= 1
 
 
 def test_authenticated_requests_are_rate_limited_separately(client: TestClient, monkeypatch):
@@ -82,6 +84,8 @@ def test_probe_paths_are_exempt_from_global_limiter(client: TestClient, monkeypa
     monkeypatch.setenv("RATE_LIMIT_UNAUTHENTICATED_PER_MIN", "1")
     assert client.get("/api/customers").status_code == 401
     assert client.get("/api/customers").status_code == 429
+    # Live/ready stay fully exempt; /api/health uses its own path bucket so a
+    # drained anon bucket cannot 429 orchestrator health checks.
     assert client.get("/api/health/live").status_code == 200
     assert client.get("/api/health/ready").status_code == 200
     assert client.get("/api/health").status_code == 200

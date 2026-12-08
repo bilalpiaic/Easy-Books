@@ -73,5 +73,9 @@ fi
 
 echo "[startup] Starting API server..."
 ALLOW_IPS="${TRUSTED_PROXIES:-127.0.0.1}"
+# Keep-alive / graceful timeouts pair with nginx/Caddy proxy_read_timeout.
+# Application request hardening + rate limits: docs/SECURITY_DDOS.md
 exec uv run python -m uvicorn main:app --host 0.0.0.0 --port 8000 \
-  --proxy-headers --forwarded-allow-ips="${ALLOW_IPS}"
+  --proxy-headers --forwarded-allow-ips="${ALLOW_IPS}" \
+  --timeout-keep-alive "${UVICORN_TIMEOUT_KEEP_ALIVE:-5}" \
+  --timeout-graceful-shutdown "${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-30}"

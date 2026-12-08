@@ -2298,12 +2298,17 @@ class LoginAttempt(SQLModel, table=True):
     is shared across uvicorn workers and survives restarts (vs. an in-process
     dict which only sees its own worker's traffic).
 
+    ``failed`` starts True (written before credential check) and is flipped
+    to False on successful auth so progressive CAPTCHA counts only real
+    failures — shared NAT successes do not trip the bot gate.
+
     Old rows past the rolling window are pruned in the same call that reads
     them — no cron job needed.
     """
     id: Optional[int] = Field(default=None, primary_key=True)
     ip: str = Field(index=True)
     attempted_at: datetime = Field(default_factory=utc_now, index=True)
+    failed: bool = Field(default=True, index=True)
 
 
 class PasswordResetToken(SQLModel, table=True):
